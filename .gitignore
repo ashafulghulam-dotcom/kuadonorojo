@@ -19,5 +19,6 @@ debug.keystore
 debug.keystore.base64
 app/google-services.json
 /.build-outputs/
+/public/assets/
 *-debug.log
 

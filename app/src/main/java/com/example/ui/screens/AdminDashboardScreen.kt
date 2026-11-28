@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CalendarViewMonth
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
@@ -231,6 +233,7 @@ fun AdminDashboardScreen(
     var editingAccount by remember { mutableStateOf<StaffAccount?>(null) }
     var deletingAccount by remember { mutableStateOf<StaffAccount?>(null) }
     var showMonthlyReportSheet by remember { mutableStateOf(false) }
+    var showCalendarPrintSheet by remember { mutableStateOf(false) }
     var showHeadOfKuaDialog by remember { mutableStateOf(false) }
     var showWaliHakimSettingsDialog by remember { mutableStateOf(false) }
     var pendingRestorePayload by remember { mutableStateOf<KuaBackupPayload?>(null) }
@@ -679,6 +682,81 @@ fun AdminDashboardScreen(
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(key = "calendar_a4_landscape_quick_card") {
+                                Surface(
+                                    onClick = { showCalendarPrintSheet = true },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("card_open_calendar_print_admin")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CalendarViewMonth,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier
+                                                    .padding(10.dp)
+                                                    .size(22.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Jadwal Bulanan (A4 Horizontal)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Format papan jadwal 6 kolom siap unduh PDF & cetak landscape di kertas A4.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Print,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onTertiary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Print",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onTertiary
                                                 )
                                             }
                                         }
@@ -1831,6 +1909,16 @@ fun AdminDashboardScreen(
             schedules = schedules,
             onOpenHeadOfKuaSettings = { showHeadOfKuaDialog = true },
             onDismiss = { showMonthlyReportSheet = false },
+            onPostMessage = onPostMessage
+        )
+    }
+
+    if (showCalendarPrintSheet) {
+        MonthlyCalendarPrintSheet(
+            schedules = schedules,
+            penghuluAccounts = staffAccounts.filter { it.resolvedRole() == UserRole.PENGHULU },
+            defaultPenghuluId = null,
+            onDismiss = { showCalendarPrintSheet = false },
             onPostMessage = onPostMessage
         )
     }
