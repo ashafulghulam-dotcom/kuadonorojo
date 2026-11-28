@@ -44,6 +44,7 @@
         "googleEmail": { "type": "string", "description": "Optional lowercased Google email for cross-device officer sync." },
         "active": { "type": "boolean", "description": "Whether this login account is currently active." },
         "waliHakimAuthorized": { "type": "boolean", "description": "Whether this Penghulu is authorized as Wali Hakim." },
+        "allowedReaderEmails": { "type": "array", "description": "Bounded list (max 60) of verified KUA team Google emails allowed to sync staff directory." },
         "ownerUid": { "type": "string", "description": "Firebase Auth UID of the KUA workspace owner." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
@@ -75,7 +76,7 @@
         "defaultWaliHakimAccountId": { "type": "string", "description": "Default Penghulu account ID for Wali Hakim." },
         "defaultWaliHakimName": { "type": "string", "description": "Default Penghulu name for Wali Hakim." },
         "updatedByName": { "type": "string", "description": "Name of Admin KUA who last updated settings." },
-        "allowedReaderEmails": { "type": "array", "description": "Bounded list (max 25) of authorized Modin/Penghulu emails for read sync." },
+        "allowedReaderEmails": { "type": "array", "description": "Bounded list (max 60) of authorized Modin/Penghulu emails for read sync." },
         "ownerUid": { "type": "string", "description": "Firebase Auth UID of the KUA workspace owner." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
@@ -99,7 +100,7 @@
         "modinName": { "type": "string", "description": "Assigned Modin full name." },
         "modinEmail": { "type": "string", "description": "Optional lowercased Google email of the Modin." },
         "modinPhone": { "type": "string", "description": "WhatsApp/phone number of the Modin." },
-        "allowedReaderEmails": { "type": "array", "description": "Bounded list (max 25) of authorized staff emails." },
+        "allowedReaderEmails": { "type": "array", "description": "Bounded list (max 60) of authorized staff emails." },
         "createdByUid": { "type": "string", "description": "UID of the KUA workspace owner." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
@@ -144,7 +145,7 @@
         "documentChecklistCodes": { "type": "string", "description": "Comma-separated completed document codes (N1,N2,N4,KTP,AKTA,SEHAT,TAMBAHAN)." },
         "verificationNote": { "type": "string", "description": "Official verification note from Admin KUA." },
         "verifiedByName": { "type": "string", "description": "Name of Admin KUA officer who performed verification." },
-        "allowedMemberEmails": { "type": "array", "description": "Bounded list (max 15) of authorized Modin/Penghulu emails." },
+        "allowedMemberEmails": { "type": "array", "description": "Bounded list (max 60) of authorized Admin/Penghulu/Modin emails." },
         "createdByUid": { "type": "string", "description": "UID of the KUA workspace owner who created the record." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }

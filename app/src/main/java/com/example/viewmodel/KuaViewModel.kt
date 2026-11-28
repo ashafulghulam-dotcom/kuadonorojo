@@ -80,38 +80,71 @@ class KuaViewModel(
     val cloudSyncStatus: StateFlow<CloudSyncStatus> = _cloudSyncStatus.asStateFlow()
 
     private var didAttemptSessionRestore = false
+    private var isInvitedOfficerWorkspace = false
 
     init {
         viewModelScope.launch {
             repository.ensureDefaultDonorojoData()
+            val hasLocalEditsBeforePull = repository.hasLocalUserEditedData()
             val sync = firestoreSync
             if (sync != null) {
                 sync.upsertUserProfile()
                 // Pull existing cloud records FIRST so fresh-install defaults never overwrite or hide cloud data
-                repository.pullAllCloudToLocal(currentUserId)
+                val pullResult = repository.pullAllCloudToLocal(currentUserId)
+                val pullSummary = pullResult.getOrNull()
+                isInvitedOfficerWorkspace = pullSummary?.hasForeignWorkspaceData == true &&
+                    !pullSummary.hasOwnCloudData &&
+                    !pullSummary.isBootstrapAdmin
                 restoreSavedStaffSessionIfAvailable()
                 onScheduleReminderAlarm(repository.getReminderSettingsOnce())
                 startCloudRealtimeSync(sync)
-                // Push local data safely (default untouched seeds will never overwrite existing cloud docs)
-                val syncResult = repository.syncAllLocalToCloud()
-                _cloudSyncStatus.update { current ->
-                    syncResult.fold(
-                        onSuccess = { count ->
-                            current.copy(
-                                isSyncing = false,
-                                isOnlineSynced = true,
-                                syncedScheduleCount = maxOf(current.syncedScheduleCount, count),
-                                lastSyncedAtMillis = System.currentTimeMillis(),
-                                errorMessage = null
-                            )
-                        },
-                        onFailure = { err ->
-                            current.copy(
-                                isSyncing = false,
-                                errorMessage = err.localizedMessage
-                            )
-                        }
+
+                // ONLY auto-push on startup if this is Bootstrap Admin, already owns cloud data, or has real local user edits.
+                // Fresh Penghulu/Modin phones with untouched default seeds NEVER pollute Firestore with bogus seed docs!
+                val shouldAutoPushOnStartup = (pullSummary?.isBootstrapAdmin == true) ||
+                    (pullSummary?.hasOwnCloudData == true) ||
+                    (hasLocalEditsBeforePull && !isInvitedOfficerWorkspace)
+
+                if (shouldAutoPushOnStartup) {
+                    val syncResult = repository.syncAllLocalToCloud(
+                        skipSeedCreationForInvitedDevice = false
                     )
+                    _cloudSyncStatus.update { current ->
+                        syncResult.fold(
+                            onSuccess = { count ->
+                                current.copy(
+                                    isSyncing = false,
+                                    isOnlineSynced = true,
+                                    syncedScheduleCount = maxOf(
+                                        current.syncedScheduleCount,
+                                        pullSummary?.scheduleCount ?: 0,
+                                        count
+                                    ),
+                                    lastSyncedAtMillis = System.currentTimeMillis(),
+                                    errorMessage = null
+                                )
+                            },
+                            onFailure = { err ->
+                                current.copy(
+                                    isSyncing = false,
+                                    errorMessage = err.localizedMessage
+                                )
+                            }
+                        )
+                    }
+                } else {
+                    _cloudSyncStatus.update { current ->
+                        current.copy(
+                            isSyncing = false,
+                            isOnlineSynced = pullResult.isSuccess,
+                            syncedScheduleCount = maxOf(
+                                current.syncedScheduleCount,
+                                pullSummary?.scheduleCount ?: 0
+                            ),
+                            lastSyncedAtMillis = System.currentTimeMillis(),
+                            errorMessage = pullResult.exceptionOrNull()?.localizedMessage
+                        )
+                    }
                 }
             } else {
                 restoreSavedStaffSessionIfAvailable()
@@ -179,13 +212,30 @@ class KuaViewModel(
                     markCloudSyncTick()
                 }
         }
-        // Invited staff accounts (cross-device Modin/Penghulu)
+        // Invited staff accounts (cross-device Modin/Penghulu direct match)
         viewModelScope.launch {
             sync.observeInvitedStaffAccounts()
                 .catch { err ->
                     if (err is CancellationException) throw err
                 }
                 .collect { records ->
+                    if (records.any { it.ownerUid.isNotBlank() && it.ownerUid != currentUserId }) {
+                        isInvitedOfficerWorkspace = true
+                    }
+                    repository.mergeRemoteStaffAccounts(records.map { it.account })
+                    markCloudSyncTick()
+                }
+        }
+        // Team staff roster shared via allowedReaderEmails (so Penghulu/Modin receive all Penghulu & Admin profiles)
+        viewModelScope.launch {
+            sync.observeTeamStaffAccounts()
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                }
+                .collect { records ->
+                    if (records.any { it.ownerUid.isNotBlank() && it.ownerUid != currentUserId }) {
+                        isInvitedOfficerWorkspace = true
+                    }
                     repository.mergeRemoteStaffAccounts(records.map { it.account })
                     markCloudSyncTick()
                 }
@@ -225,20 +275,24 @@ class KuaViewModel(
                     if (err is CancellationException) throw err
                     _cloudSyncStatus.update { it.copy(isSyncing = false, errorMessage = err.localizedMessage) }
                 }
-                .collect { remoteSchedules ->
-                    repository.mergeRemoteSchedules(remoteSchedules)
-                    markCloudSyncTick(scheduleCount = remoteSchedules.size)
+                .collect { batch ->
+                    repository.mergeRemoteSchedules(batch.schedules)
+                    markCloudSyncTick(scheduleCount = batch.schedules.size)
                 }
         }
-        // Shared marriage schedules (invited Modin/Penghulu)
+        // Shared marriage schedules (invited Modin/Penghulu — reconciles deletions on server-confirmed snapshots)
         viewModelScope.launch {
             sync.observeSharedSchedules()
                 .catch { err ->
                     if (err is CancellationException) throw err
                 }
-                .collect { sharedSchedules ->
-                    repository.mergeRemoteSchedules(sharedSchedules)
-                    markCloudSyncTick(scheduleCount = sharedSchedules.size)
+                .collect { batch ->
+                    if (isInvitedOfficerWorkspace && !batch.isFromCache) {
+                        repository.reconcileRemoteSchedules(batch.schedules)
+                    } else {
+                        repository.mergeRemoteSchedules(batch.schedules)
+                    }
+                    markCloudSyncTick(scheduleCount = batch.schedules.size)
                 }
         }
     }
@@ -324,36 +378,53 @@ class KuaViewModel(
             return
         }
 
-        val accounts = (staffAccountsState.value as? UiState.Success)?.data.orEmpty()
-        if (accounts.isEmpty()) {
-            _loginError.value = "Menyiapkan data akun KUA Donorojo, silakan coba beberapa detik lagi."
-            return
-        }
+        viewModelScope.launch {
+            var accounts = repository.getAllStaffAccountsOnce()
+            if (accounts.isEmpty()) {
+                _loginError.value = "Menyiapkan data akun KUA Donorojo, silakan coba beberapa detik lagi."
+                return@launch
+            }
 
-        val matched = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
-        if (matched == null) {
-            _loginError.value = "Username tidak ditemukan. Periksa kembali penulisan username."
-            return
-        }
-        if (!matched.active) {
-            _loginError.value = "Akun ini sedang dinonaktifkan oleh Admin KUA Donorojo."
-            return
-        }
-        if (!PasswordHasher.verifyPassword(cleanPass, matched.passwordSalt, matched.passwordHash)) {
-            _loginError.value = "Password salah. Silakan coba lagi atau hubungi Admin KUA Donorojo."
-            return
-        }
+            var matched = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
+            val initialValid = matched != null &&
+                matched.active &&
+                PasswordHasher.verifyPassword(cleanPass, matched.passwordSalt, matched.passwordHash)
 
-        _loginError.value = null
-        _rememberSessionDefault.value = rememberSession
-        sessionManager.setRememberSessionPreferred(rememberSession)
-        val targetMode = applyLoggedInStaffAccount(matched = matched, preferredMode = null)
-        sessionManager.saveSession(
-            staffAccountId = matched.id,
-            dashboardMode = targetMode,
-            googleUid = currentUserId,
-            rememberSession = rememberSession
-        )
+            // If login fails locally and Cloud is connected, pull latest accounts once in case Admin just updated credentials!
+            if (!initialValid && firestoreSync != null) {
+                repository.pullAllCloudToLocal(currentUserId).onSuccess { summary ->
+                    if (summary.hasForeignWorkspaceData && !summary.hasOwnCloudData && !summary.isBootstrapAdmin) {
+                        isInvitedOfficerWorkspace = true
+                    }
+                }
+                accounts = repository.getAllStaffAccountsOnce()
+                matched = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
+            }
+
+            if (matched == null) {
+                _loginError.value = "Username tidak ditemukan. Periksa kembali penulisan username."
+                return@launch
+            }
+            if (!matched.active) {
+                _loginError.value = "Akun ini sedang dinonaktifkan oleh Admin KUA Donorojo."
+                return@launch
+            }
+            if (!PasswordHasher.verifyPassword(cleanPass, matched.passwordSalt, matched.passwordHash)) {
+                _loginError.value = "Password salah. Silakan coba lagi atau hubungi Admin KUA Donorojo."
+                return@launch
+            }
+
+            _loginError.value = null
+            _rememberSessionDefault.value = rememberSession
+            sessionManager.setRememberSessionPreferred(rememberSession)
+            val targetMode = applyLoggedInStaffAccount(matched = matched, preferredMode = null)
+            sessionManager.saveSession(
+                staffAccountId = matched.id,
+                dashboardMode = targetMode,
+                googleUid = currentUserId,
+                rememberSession = rememberSession
+            )
+        }
     }
 
     private fun applyLoggedInStaffAccount(
@@ -420,20 +491,27 @@ class KuaViewModel(
         }
         viewModelScope.launch {
             _cloudSyncStatus.update { it.copy(isSyncing = true, errorMessage = null) }
-            repository.pullAllCloudToLocal(currentUserId)
-            val result = repository.syncAllLocalToCloud()
+            val pullRes = repository.pullAllCloudToLocal(currentUserId)
+            val pullSummary = pullRes.getOrNull()
+            val activeRole = _activeStaffAccount.value?.resolvedRole()
+            val shouldSkipPush = isInvitedOfficerWorkspace && activeRole != UserRole.ADMIN
+            val result = repository.syncAllLocalToCloud(
+                skipSeedCreationForInvitedDevice = shouldSkipPush,
+                forceRefreshCloudDocs = true
+            )
             result.fold(
                 onSuccess = { count ->
+                    val resolvedCount = maxOf(count, pullSummary?.scheduleCount ?: 0)
                     _cloudSyncStatus.update {
                         it.copy(
                             isSyncing = false,
                             isOnlineSynced = true,
-                            syncedScheduleCount = count,
+                            syncedScheduleCount = resolvedCount,
                             lastSyncedAtMillis = System.currentTimeMillis(),
                             errorMessage = null
                         )
                     }
-                    _actionMessage.value = "Sinkronisasi cloud selesai (data petugas & $count jadwal tersinkronisasi)."
+                    _actionMessage.value = "Sinkronisasi cloud selesai (data petugas & $resolvedCount jadwal tersinkronisasi ke seluruh akun terkait)."
                 },
                 onFailure = { error ->
                     _cloudSyncStatus.update {
@@ -443,6 +521,48 @@ class KuaViewModel(
                         )
                     }
                     _actionMessage.value = "Gagal sinkronisasi cloud: ${error.localizedMessage ?: "periksa koneksi internet."}"
+                }
+            )
+        }
+    }
+
+    fun triggerOfficerCloudRefresh() {
+        if (firestoreSync == null) {
+            _actionMessage.value = "Cloud belum terhubung. Masuk dengan akun Google terlebih dahulu."
+            return
+        }
+        viewModelScope.launch {
+            _cloudSyncStatus.update { it.copy(isSyncing = true, errorMessage = null) }
+            val pullResult = repository.pullAllCloudToLocal(currentUserId)
+            pullResult.fold(
+                onSuccess = { summary ->
+                    if (summary.hasForeignWorkspaceData) {
+                        isInvitedOfficerWorkspace = true
+                    }
+                    _cloudSyncStatus.update {
+                        it.copy(
+                            isSyncing = false,
+                            isOnlineSynced = true,
+                            syncedScheduleCount = summary.scheduleCount,
+                            lastSyncedAtMillis = System.currentTimeMillis(),
+                            errorMessage = null
+                        )
+                    }
+                    _actionMessage.value = if (summary.scheduleCount > 0) {
+                        "Berhasil menarik ${summary.scheduleCount} jadwal terbaru dari Cloud KUA Donorojo."
+                    } else {
+                        val emailInfo = currentUserEmail.ifBlank { "email Google Anda" }
+                        "Cloud terhubung ($emailInfo), belum ada jadwal masuk. Pastikan Admin KUA mengisi email tersebut di tab Akun lalu ketuk Sinkronkan Cloud."
+                    }
+                },
+                onFailure = { error ->
+                    _cloudSyncStatus.update {
+                        it.copy(
+                            isSyncing = false,
+                            errorMessage = error.localizedMessage ?: "Gagal menarik data dari cloud."
+                        )
+                    }
+                    _actionMessage.value = "Gagal menarik data cloud: ${error.localizedMessage ?: "periksa koneksi internet."}"
                 }
             )
         }
@@ -724,10 +844,23 @@ class KuaViewModel(
             _isSaving.value = false
             result.fold(
                 onSuccess = {
-                    _actionMessage.value = if (draft.id.isNullOrBlank()) {
-                        "Jadwal nikah berhasil disimpan untuk ${village.name}."
+                    val cloudErr = repository.lastCloudWriteError
+                    if (cloudErr != null) {
+                        _cloudSyncStatus.update { it.copy(errorMessage = cloudErr) }
+                        _actionMessage.value = "Jadwal tersimpan lokal, namun belum terkirim ke Cloud ($cloudErr). Ketuk Sinkronkan Cloud di tab Akun."
                     } else {
-                        "Data jadwal nikah berhasil diperbarui."
+                        _cloudSyncStatus.update {
+                            it.copy(
+                                isOnlineSynced = firestoreSync != null,
+                                lastSyncedAtMillis = System.currentTimeMillis(),
+                                errorMessage = null
+                            )
+                        }
+                        _actionMessage.value = if (draft.id.isNullOrBlank()) {
+                            "Jadwal nikah berhasil disimpan & tersinkron ke Cloud untuk ${village.name}."
+                        } else {
+                            "Data jadwal nikah berhasil diperbarui & tersinkron ke Cloud."
+                        }
                     }
                     onSuccess()
                 },
@@ -760,7 +893,13 @@ class KuaViewModel(
             _isSaving.value = false
             result.fold(
                 onSuccess = {
-                    _actionMessage.value = "Status validasi & checklist berkas diperbarui ke \"${newStatus.label}\"."
+                    val cloudErr = repository.lastCloudWriteError
+                    if (cloudErr != null) {
+                        _cloudSyncStatus.update { it.copy(errorMessage = cloudErr) }
+                        _actionMessage.value = "Validasi tersimpan lokal, belum terkirim ke Cloud. Ketuk Sinkronkan Cloud di tab Akun."
+                    } else {
+                        _actionMessage.value = "Status validasi & checklist berkas diperbarui ke \"${newStatus.label}\"."
+                    }
                     onSuccess()
                 },
                 onFailure = { error ->
@@ -777,7 +916,13 @@ class KuaViewModel(
             _isSaving.value = false
             result.fold(
                 onSuccess = {
-                    _actionMessage.value = "Data jadwal nikah telah dihapus."
+                    val cloudErr = repository.lastCloudWriteError
+                    if (cloudErr != null) {
+                        _cloudSyncStatus.update { it.copy(errorMessage = cloudErr) }
+                        _actionMessage.value = "Jadwal dihapus lokal, namun belum terhapus di Cloud ($cloudErr)."
+                    } else {
+                        _actionMessage.value = "Data jadwal nikah telah dihapus dari perangkat & Cloud."
+                    }
                     onSuccess()
                 },
                 onFailure = { error ->

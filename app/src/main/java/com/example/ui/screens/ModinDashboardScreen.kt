@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
@@ -47,11 +49,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +110,7 @@ fun ModinDashboardScreen(
     isSaving: Boolean,
     actionMessage: String?,
     onClearMessage: () -> Unit,
+    onRefreshCloud: () -> Unit = {},
     onSelectPreviewModin: (String?) -> Unit,
     onUpdateOwnProfile: (
         officerName: String,
@@ -187,7 +192,11 @@ fun ModinDashboardScreen(
                 item.modinAccountId == targetModin.id ||
                     (item.modinAccountId.isBlank() &&
                         item.modinName.isNotBlank() &&
-                        item.modinName.equals(targetModin.officerName, ignoreCase = true))
+                        item.modinName.equals(targetModin.officerName, ignoreCase = true)) ||
+                    (item.modinAccountId.isBlank() &&
+                        item.modinName.isBlank() &&
+                        targetModin.villageId.isNotBlank() &&
+                        item.villageId.equals(targetModin.villageId, ignoreCase = true))
             }
         }
     }
@@ -411,6 +420,68 @@ fun ModinDashboardScreen(
                             }
                         }
 
+                        // Cloud sync status & 1-tap refresh banner for cross-device sync
+                        if (cloudSyncStatus.userEmail.isNotBlank()) {
+                            item(key = "modin_cloud_sync_bar") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (cloudSyncStatus.isSyncing) Icons.Filled.CloudSync else Icons.Filled.CloudDone,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (cloudSyncStatus.isSyncing) "Menarik data Cloud..." else "Cloud KUA Terhubung",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = cloudSyncStatus.userEmail,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = onRefreshCloud,
+                                            enabled = !cloudSyncStatus.isSyncing,
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("modin_refresh_cloud_button")
+                                        ) {
+                                            if (cloudSyncStatus.isSyncing) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CloudSync,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Tarik Cloud", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         item(key = "modin_calendar_sync") {
                             DeviceCalendarSyncCard(
                                 accountId = targetModin?.id ?: activeAccount.id,
@@ -606,7 +677,12 @@ fun ModinDashboardScreen(
                                         EmptyStateCard(
                                             icon = Icons.Filled.EventNote,
                                             title = "Belum Ada Jadwal Tugas Modin",
-                                            description = "Saat Admin KUA Donorojo menunjuk $activeModinDisplay sebagai Modin pendamping pada jadwal akad nikah, datanya akan tampil otomatis di sini."
+                                            description = buildString {
+                                                append("Saat Admin KUA Donorojo menunjuk $activeModinDisplay sebagai Modin pendamping pada jadwal akad nikah, datanya akan tampil otomatis di sini.")
+                                                if (cloudSyncStatus.userEmail.isNotBlank()) {
+                                                    append(" Pastikan Admin KUA mengisi email ${cloudSyncStatus.userEmail} di tab Akun lalu ketuk Tarik Cloud.")
+                                                }
+                                            }
                                         )
                                     }
                                 } else {

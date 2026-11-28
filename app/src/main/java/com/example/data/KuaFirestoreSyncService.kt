@@ -23,11 +23,19 @@ data class RemoteStaffRecord(
     val account: StaffAccount
 )
 
+data class RemoteScheduleBatch(
+    val schedules: List<MarriageSchedule>,
+    val isFromCache: Boolean
+)
+
 data class RemoteWorkspaceSnapshot(
     val villages: List<Village>,
     val staffAccounts: List<StaffAccount>,
     val reminderSettings: ReminderSettings?,
-    val schedules: List<MarriageSchedule>
+    val schedules: List<MarriageSchedule>,
+    val hasForeignWorkspaceData: Boolean = false,
+    val hasOwnCloudData: Boolean = false,
+    val isBootstrapAdmin: Boolean = false
 )
 
 class KuaFirestoreSyncService(
@@ -131,6 +139,12 @@ class KuaFirestoreSyncService(
         return observeStaffQuery(query, "$COL_STAFF?googleEmail=$email")
     }
 
+    fun observeTeamStaffAccounts(): Flow<List<RemoteStaffRecord>> {
+        val email = currentVerifiedEmailLower() ?: return flowOf(emptyList())
+        val query = db.collection(COL_STAFF).whereArrayContains("allowedReaderEmails", email)
+        return observeStaffQuery(query, "$COL_STAFF?allowedReaderEmails=$email")
+    }
+
     private fun observeStaffQuery(query: Query, path: String): Flow<List<RemoteStaffRecord>> =
         query.snapshots()
             .map { snapshot ->
@@ -171,21 +185,24 @@ class KuaFirestoreSyncService(
                 throw error
             }
 
-    fun observeOwnedSchedules(uid: String): Flow<List<MarriageSchedule>> {
+    fun observeOwnedSchedules(uid: String): Flow<RemoteScheduleBatch> {
         val query = db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid)
         return observeScheduleQuery(query, "$COL_SCHEDULES?createdByUid=$uid")
     }
 
-    fun observeSharedSchedules(): Flow<List<MarriageSchedule>> {
-        val email = currentVerifiedEmailLower() ?: return flowOf(emptyList())
+    fun observeSharedSchedules(): Flow<RemoteScheduleBatch> {
+        val email = currentVerifiedEmailLower() ?: return flowOf(RemoteScheduleBatch(emptyList(), isFromCache = true))
         val query = db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email)
         return observeScheduleQuery(query, "$COL_SCHEDULES?allowedMemberEmails=$email")
     }
 
-    private fun observeScheduleQuery(query: Query, path: String): Flow<List<MarriageSchedule>> =
+    private fun observeScheduleQuery(query: Query, path: String): Flow<RemoteScheduleBatch> =
         query.snapshots()
             .map { snapshot ->
-                snapshot.documents.mapNotNull { parseSchedule(it) }
+                RemoteScheduleBatch(
+                    schedules = snapshot.documents.mapNotNull { parseSchedule(it) },
+                    isFromCache = snapshot.metadata.isFromCache
+                )
             }
             .catch { error ->
                 if (error is CancellationException) throw error
@@ -203,12 +220,19 @@ class KuaFirestoreSyncService(
             val staffMap = linkedMapOf<String, StaffAccount>()
             val scheduleMap = linkedMapOf<String, MarriageSchedule>()
             var latestSettings: ReminderSettings? = null
+            var hasForeignWorkspaceData = false
+            var hasOwnCloudData = false
 
             fun ingestVillages(docs: List<DocumentSnapshot>) {
-                docs.mapNotNull { parseVillage(it) }.forEach { v ->
-                    val existing = villageMap[v.code]
-                    if (existing == null || v.updatedAt >= existing.updatedAt) {
-                        villageMap[v.code] = v
+                docs.forEach { doc ->
+                    val creator = doc.getString("createdByUid").orEmpty()
+                    if (creator == uid) hasOwnCloudData = true
+                    else if (creator.isNotBlank()) hasForeignWorkspaceData = true
+                    parseVillage(doc)?.let { v ->
+                        val existing = villageMap[v.code]
+                        if (existing == null || v.updatedAt >= existing.updatedAt) {
+                            villageMap[v.code] = v
+                        }
                     }
                 }
             }
@@ -216,6 +240,8 @@ class KuaFirestoreSyncService(
             fun ingestStaff(docs: List<DocumentSnapshot>) {
                 docs.mapNotNull { doc ->
                     parseStaffRecord(doc)?.also { rec ->
+                        if (rec.ownerUid == uid) hasOwnCloudData = true
+                        else if (rec.ownerUid.isNotBlank()) hasForeignWorkspaceData = true
                         remoteStaffDocIdByLocalId[rec.account.id] = rec.docId
                         remoteStaffOwnerByLocalId[rec.account.id] = rec.ownerUid
                     }
@@ -228,7 +254,11 @@ class KuaFirestoreSyncService(
             }
 
             fun ingestSettings(docs: List<DocumentSnapshot>) {
-                docs.map { parseReminderSettings(it) }.forEach { s ->
+                docs.forEach { doc ->
+                    val owner = doc.getString("ownerUid").orEmpty()
+                    if (owner == uid) hasOwnCloudData = true
+                    else if (owner.isNotBlank()) hasForeignWorkspaceData = true
+                    val s = parseReminderSettings(doc)
                     val current = latestSettings
                     if (current == null || s.updatedAt >= current.updatedAt) {
                         latestSettings = s
@@ -237,10 +267,15 @@ class KuaFirestoreSyncService(
             }
 
             fun ingestSchedules(docs: List<DocumentSnapshot>) {
-                docs.mapNotNull { parseSchedule(it) }.forEach { s ->
-                    val existing = scheduleMap[s.id]
-                    if (existing == null || s.updatedAt >= existing.updatedAt) {
-                        scheduleMap[s.id] = s
+                docs.forEach { doc ->
+                    val creator = doc.getString("createdByUid").orEmpty()
+                    if (creator == uid) hasOwnCloudData = true
+                    else if (creator.isNotBlank()) hasForeignWorkspaceData = true
+                    parseSchedule(doc)?.let { s ->
+                        val existing = scheduleMap[s.id]
+                        if (existing == null || s.updatedAt >= existing.updatedAt) {
+                            scheduleMap[s.id] = s
+                        }
                     }
                 }
             }
@@ -272,6 +307,9 @@ class KuaFirestoreSyncService(
                         db.collection(COL_STAFF).whereEqualTo("googleEmail", email).get().await().documents
                     }.onSuccess(::ingestStaff)
                     runCatching {
+                        db.collection(COL_STAFF).whereArrayContains("allowedReaderEmails", email).get().await().documents
+                    }.onSuccess(::ingestStaff)
+                    runCatching {
                         db.collection(COL_SETTINGS).whereArrayContains("allowedReaderEmails", email).get().await().documents
                     }.onSuccess(::ingestSettings)
                     runCatching {
@@ -285,7 +323,10 @@ class KuaFirestoreSyncService(
                     villages = villageMap.values.toList(),
                     staffAccounts = staffMap.values.toList(),
                     reminderSettings = latestSettings,
-                    schedules = scheduleMap.values.toList()
+                    schedules = scheduleMap.values.toList(),
+                    hasForeignWorkspaceData = hasForeignWorkspaceData,
+                    hasOwnCloudData = hasOwnCloudData,
+                    isBootstrapAdmin = isBootstrapAdmin
                 )
             )
         } catch (e: CancellationException) {
@@ -310,7 +351,7 @@ class KuaFirestoreSyncService(
                 it.googleEmail.isNotBlank()
         }?.googleEmail?.trim()?.lowercase(Locale.ROOT).orEmpty().take(150)
 
-        val readerEmails = collectWorkspaceReaderEmails(allStaff, limit = 25)
+        val readerEmails = collectWorkspaceReaderEmails(allStaff, limit = MAX_TEAM_EMAILS)
 
         return try {
             val docRef = db.collection(COL_VILLAGES).document(docId)
@@ -353,12 +394,17 @@ class KuaFirestoreSyncService(
 
     suspend fun pushStaffAccount(
         account: StaffAccount,
+        allStaff: List<StaffAccount> = emptyList(),
         skipIfExistsOnCloud: Boolean = false
     ): Result<Unit> {
         val uid = currentUid() ?: return Result.failure(IllegalStateException("Belum login Google."))
         val docId = staffDocId(uid, account.id)
         val path = "$COL_STAFF/$docId"
         val cleanEmail = account.googleEmail.trim().lowercase(Locale.ROOT).take(150)
+        val readerEmails = collectWorkspaceReaderEmails(
+            allStaff = if (allStaff.isNotEmpty()) allStaff else listOf(account),
+            limit = MAX_TEAM_EMAILS
+        )
 
         return try {
             val docRef = db.collection(COL_STAFF).document(docId)
@@ -378,6 +424,7 @@ class KuaFirestoreSyncService(
                     "googleEmail" to cleanEmail,
                     "active" to account.active,
                     "waliHakimAuthorized" to (account.resolvedRole() == UserRole.PENGHULU && account.isWaliHakim),
+                    "allowedReaderEmails" to readerEmails,
                     "villageId" to account.villageId.trim().take(64),
                     "villageName" to account.villageName.trim().take(80),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -397,6 +444,7 @@ class KuaFirestoreSyncService(
                     "googleEmail" to cleanEmail,
                     "active" to account.active,
                     "waliHakimAuthorized" to (account.resolvedRole() == UserRole.PENGHULU && account.isWaliHakim),
+                    "allowedReaderEmails" to readerEmails,
                     "ownerUid" to uid,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -473,7 +521,7 @@ class KuaFirestoreSyncService(
         val uid = currentUid() ?: return Result.failure(IllegalStateException("Belum login Google."))
         val docId = settingsDocId(uid)
         val path = "$COL_SETTINGS/$docId"
-        val readerEmails = collectWorkspaceReaderEmails(allStaff, limit = 25)
+        val readerEmails = collectWorkspaceReaderEmails(allStaff, limit = MAX_TEAM_EMAILS)
 
         val cleanTemplate = settings.whatsappTemplate.trim().ifBlank { ReminderSettings.DEFAULT_WA_TEMPLATE }.take(800)
         val cleanPenghuluTemplate = settings.whatsappPenghuluTemplate.trim()
@@ -536,16 +584,21 @@ class KuaFirestoreSyncService(
         val parentVillageDocId = villageDocId(uid, schedule.villageId)
 
         // Ensure parent village document exists in Firestore so rules exists()/get() check passes.
-        if (village != null) {
-            val villageRef = db.collection(COL_VILLAGES).document(parentVillageDocId)
-            val villageExists = try {
-                villageRef.get().await().exists()
-            } catch (_: Exception) {
-                false
-            }
-            if (!villageExists) {
-                pushVillage(village, allStaff)
-            }
+        val resolvedVillageForParent = village ?: Village(
+            id = schedule.villageId,
+            code = schedule.villageId.trim().lowercase(Locale.ROOT).ifBlank { "donorojo" },
+            name = schedule.villageName.trim().ifBlank { "Desa ${schedule.villageId}" },
+            modinName = schedule.modinName.trim(),
+            modinPhone = ""
+        )
+        val villageRef = db.collection(COL_VILLAGES).document(parentVillageDocId)
+        val villageExists = try {
+            villageRef.get().await().exists()
+        } catch (_: Exception) {
+            false
+        }
+        if (!villageExists) {
+            pushVillage(resolvedVillageForParent, allStaff)
         }
 
         val memberEmails = collectScheduleMemberEmails(schedule, allStaff)
@@ -553,14 +606,23 @@ class KuaFirestoreSyncService(
 
         return try {
             val docRef = db.collection(COL_SCHEDULES).document(docId)
-            val exists = docRef.get().await().exists()
+            val snapshot = docRef.get().await()
+            val exists = snapshot.exists()
+            val existingCreatorUid = snapshot.getString("createdByUid").orEmpty()
+            val isBootstrapAdmin = currentVerifiedEmailLower() == BOOTSTRAP_ADMIN_EMAIL
+            if (exists && existingCreatorUid.isNotBlank() && existingCreatorUid != uid && !isBootstrapAdmin) {
+                return Result.success(Unit)
+            }
+            val resolvedVillageDocId = snapshot.getString("villageDocId")
+                ?.takeIf { it.isNotBlank() }
+                ?: parentVillageDocId
             val commonFields = mapOf<String, Any?>(
                 "registrationNumber" to schedule.registrationNumber.trim().take(40),
                 "groomName" to schedule.groomName.trim().take(100),
                 "groomNik" to schedule.groomNik.trim().take(20),
                 "brideName" to schedule.brideName.trim().take(100),
                 "brideNik" to schedule.brideNik.trim().take(20),
-                "villageDocId" to parentVillageDocId,
+                "villageDocId" to resolvedVillageDocId,
                 "villageId" to schedule.villageId.trim().take(64),
                 "villageName" to schedule.villageName.trim().take(80),
                 "modinAccountId" to schedule.modinAccountId.trim().take(80),
@@ -660,9 +722,16 @@ class KuaFirestoreSyncService(
         staffAccounts: List<StaffAccount>,
         settings: ReminderSettings,
         schedules: List<MarriageSchedule>,
-        seedTimestampThreshold: Long = 1L
+        seedTimestampThreshold: Long = 1L,
+        skipSeedCreationForInvitedDevice: Boolean = false,
+        forceRefreshCloudDocs: Boolean = false
     ): Result<Int> {
         if (currentUid() == null) return Result.failure(IllegalStateException("Belum login Google."))
+        if (skipSeedCreationForInvitedDevice) {
+            // Invited Penghulu/Modin device reads Admin KUA's workspace; do NOT create duplicate seed docs under officer UID.
+            upsertUserProfile()
+            return Result.success(schedules.size)
+        }
         var failure: Throwable? = null
         upsertUserProfile()
 
@@ -671,21 +740,22 @@ class KuaFirestoreSyncService(
             val r = pushVillage(
                 village = v,
                 allStaff = staffAccounts,
-                skipIfExistsOnCloud = v.updatedAt <= seedTimestampThreshold
+                skipIfExistsOnCloud = !forceRefreshCloudDocs && v.updatedAt <= seedTimestampThreshold
             )
             if (r.isFailure && failure == null) failure = r.exceptionOrNull()
         }
         staffAccounts.forEach { account ->
             val r = pushStaffAccount(
                 account = account,
-                skipIfExistsOnCloud = account.updatedAt <= seedTimestampThreshold
+                allStaff = staffAccounts,
+                skipIfExistsOnCloud = !forceRefreshCloudDocs && account.updatedAt <= seedTimestampThreshold
             )
             if (r.isFailure && failure == null) failure = r.exceptionOrNull()
         }
         val settingsResult = pushReminderSettings(
             settings = settings,
             allStaff = staffAccounts,
-            skipIfExistsOnCloud = settings.updatedAt <= seedTimestampThreshold
+            skipIfExistsOnCloud = !forceRefreshCloudDocs && settings.updatedAt <= seedTimestampThreshold
         )
         if (settingsResult.isFailure && failure == null) failure = settingsResult.exceptionOrNull()
 
@@ -705,30 +775,42 @@ class KuaFirestoreSyncService(
     private fun collectWorkspaceReaderEmails(
         allStaff: List<StaffAccount>,
         limit: Int
-    ): List<String> = allStaff
-        .map { it.googleEmail.trim().lowercase(Locale.ROOT) }
-        .filter { it.contains("@") && it.length in 3..150 }
-        .distinct()
-        .take(limit)
+    ): List<String> {
+        val collected = linkedSetOf<String>()
+        currentVerifiedEmailLower()?.takeIf { it.contains("@") && it.length in 3..150 }?.let {
+            collected.add(it)
+        }
+        allStaff.forEach { account ->
+            val email = account.googleEmail.trim().lowercase(Locale.ROOT)
+            if (email.contains("@") && email.length in 3..150) {
+                collected.add(email)
+            }
+        }
+        return collected.take(limit)
+    }
 
     private fun collectScheduleMemberEmails(
         schedule: MarriageSchedule,
         allStaff: List<StaffAccount>
     ): List<String> {
         val matched = linkedSetOf<String>()
+        currentVerifiedEmailLower()?.takeIf { it.contains("@") && it.length in 3..150 }?.let {
+            matched.add(it)
+        }
         allStaff.forEach { account ->
             val email = account.googleEmail.trim().lowercase(Locale.ROOT)
             if (!email.contains("@") || email.length !in 3..150) return@forEach
             val isRelevant = when (account.resolvedRole()) {
+                // Admin KUA & all Penghulu KUA see full KUA schedules & monthly Penghulu recap charts
                 UserRole.ADMIN -> true
+                UserRole.PENGHULU -> true
                 UserRole.MODIN -> (schedule.modinAccountId.isNotBlank() && account.id == schedule.modinAccountId) ||
-                    (schedule.villageId.isNotBlank() && account.villageId == schedule.villageId)
-                UserRole.PENGHULU -> (schedule.penghuluAccountId.isNotBlank() && account.id == schedule.penghuluAccountId) ||
-                    (schedule.waliHakimAccountId.isNotBlank() && account.id == schedule.waliHakimAccountId)
+                    (schedule.villageId.isNotBlank() && account.villageId.equals(schedule.villageId, ignoreCase = true)) ||
+                    (schedule.modinName.isNotBlank() && account.officerName.equals(schedule.modinName, ignoreCase = true))
             }
             if (isRelevant) matched.add(email)
         }
-        return matched.take(15)
+        return matched.take(MAX_TEAM_EMAILS)
     }
 
     private fun readTimestampMillis(doc: DocumentSnapshot, field: String): Long {
@@ -848,6 +930,7 @@ class KuaFirestoreSyncService(
 
     private companion object {
         const val BOOTSTRAP_ADMIN_EMAIL = "minhashaf02@gmail.com"
+        const val MAX_TEAM_EMAILS = 60
         const val COL_USERS = "users"
         const val COL_VILLAGES = "villages"
         const val COL_STAFF = "staff_accounts"

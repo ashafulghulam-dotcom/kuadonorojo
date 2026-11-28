@@ -75,6 +75,11 @@ service cloud.firestore {
         data.googleEmail is string && data.googleEmail.size() <= 150 &&
         data.active is bool &&
         data.waliHakimAuthorized is bool &&
+        (!('allowedReaderEmails' in data) || (
+          data.allowedReaderEmails is list &&
+          data.allowedReaderEmails.size() <= 60 &&
+          (data.allowedReaderEmails.size() == 0 || (data.allowedReaderEmails[0] is string && data.allowedReaderEmails[0].size() <= 150))
+        )) &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -98,7 +103,7 @@ service cloud.firestore {
         data.defaultWaliHakimAccountId is string && data.defaultWaliHakimAccountId.size() <= 80 &&
         data.defaultWaliHakimName is string && data.defaultWaliHakimName.size() <= 120 &&
         data.updatedByName is string && data.updatedByName.size() <= 100 &&
-        data.allowedReaderEmails is list && data.allowedReaderEmails.size() <= 25 &&
+        data.allowedReaderEmails is list && data.allowedReaderEmails.size() <= 60 &&
         (data.allowedReaderEmails.size() == 0 || (data.allowedReaderEmails[0] is string && data.allowedReaderEmails[0].size() <= 150)) &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -112,7 +117,7 @@ service cloud.firestore {
         data.modinName is string && data.modinName.size() <= 100 &&
         data.modinEmail is string && data.modinEmail.size() <= 150 &&
         data.modinPhone is string && data.modinPhone.size() <= 30 &&
-        data.allowedReaderEmails is list && data.allowedReaderEmails.size() <= 25 &&
+        data.allowedReaderEmails is list && data.allowedReaderEmails.size() <= 60 &&
         (data.allowedReaderEmails.size() == 0 || (data.allowedReaderEmails[0] is string && data.allowedReaderEmails[0].size() <= 150)) &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -152,7 +157,7 @@ service cloud.firestore {
         data.documentChecklistCodes.matches('^[A-Z0-9_,]*$') &&
         data.verificationNote is string && data.verificationNote.size() <= 500 &&
         data.verifiedByName is string && data.verifiedByName.size() <= 100 &&
-        data.allowedMemberEmails is list && data.allowedMemberEmails.size() <= 15 &&
+        data.allowedMemberEmails is list && data.allowedMemberEmails.size() <= 60 &&
         (data.allowedMemberEmails.size() == 0 || (data.allowedMemberEmails[0] is string && data.allowedMemberEmails[0].size() <= 150)) &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -219,17 +224,23 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(accountId) && (
         resource.data.ownerUid == request.auth.uid ||
         isAdmin() ||
-        (hasVerifiedEmail() &&
-          resource.data.googleEmail != '' &&
-          resource.data.googleEmail == request.auth.token.email.lower())
+        (hasVerifiedEmail() && (
+          (resource.data.googleEmail != '' &&
+            resource.data.googleEmail == request.auth.token.email.lower()) ||
+          ('allowedReaderEmails' in resource.data &&
+            request.auth.token.email.lower() in resource.data.allowedReaderEmails)
+        ))
       );
 
       allow list: if isSignedIn() && (
         isBootstrappedAdmin() ||
         resource.data.ownerUid == request.auth.uid ||
-        (hasVerifiedEmail() &&
-          resource.data.googleEmail != '' &&
-          resource.data.googleEmail == request.auth.token.email.lower())
+        (hasVerifiedEmail() && (
+          (resource.data.googleEmail != '' &&
+            resource.data.googleEmail == request.auth.token.email.lower()) ||
+          ('allowedReaderEmails' in resource.data &&
+            request.auth.token.email.lower() in resource.data.allowedReaderEmails)
+        ))
       );
 
       allow create: if isSignedIn() &&
@@ -244,7 +255,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'localId', 'username', 'passwordHash', 'passwordSalt', 'role', 'villageId', 'villageName',
           'officerName', 'whatsappNumber', 'googleEmail', 'active', 'waliHakimAuthorized',
-          'ownerUid', 'createdAt', 'updatedAt'
+          'allowedReaderEmails', 'ownerUid', 'createdAt', 'updatedAt'
         ]);
 
       allow update: if isSignedIn() &&
@@ -259,7 +270,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'username', 'passwordHash', 'passwordSalt', 'officerName',
               'whatsappNumber', 'googleEmail', 'active', 'waliHakimAuthorized',
-              'villageId', 'villageName', 'updatedAt'
+              'allowedReaderEmails', 'villageId', 'villageName', 'updatedAt'
             ])) ||
           // Action 2: Invited Modin or Penghulu edits own profile (strictly preserves role, village, active, waliHakimAuthorized)
           (hasVerifiedEmail() &&

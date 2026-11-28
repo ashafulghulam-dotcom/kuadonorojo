@@ -8,10 +8,26 @@ import kotlinx.coroutines.flow.map
 import java.util.Locale
 import java.util.UUID
 
+data class CloudPullSummary(
+    val scheduleCount: Int = 0,
+    val staffCount: Int = 0,
+    val hasForeignWorkspaceData: Boolean = false,
+    val hasOwnCloudData: Boolean = false,
+    val isBootstrapAdmin: Boolean = false
+)
+
 class KuaRepository(
     private val dao: KuaDao,
     private val firestoreSync: KuaFirestoreSyncService? = null
 ) {
+    @Volatile
+    var lastCloudWriteError: String? = null
+        private set
+
+    private fun trackCloudResult(result: Result<Unit>?) {
+        if (result == null) return
+        lastCloudWriteError = result.exceptionOrNull()?.localizedMessage
+    }
     /**
      * Automatically seeds the 8 official Donorojo villages, official staff accounts
      * (Admin KUA + Penghulu + 8 Modin Desa), and global Smart Reminder settings in local Room DB.
@@ -250,25 +266,72 @@ class KuaRepository(
         }
     }
 
-    suspend fun pullAllCloudToLocal(uid: String): Result<Int> {
-        val sync = firestoreSync ?: return Result.success(0)
+    suspend fun hasLocalUserEditedData(): Boolean {
+        if (dao.getAllSchedulesOnce().isNotEmpty()) return true
+        if (dao.getAllVillagesOnce().any { it.updatedAt > DEFAULT_SEED_TIMESTAMP }) return true
+        if (dao.getAllStaffAccountsOnce().any { it.updatedAt > DEFAULT_SEED_TIMESTAMP }) return true
+        val settings = dao.getReminderSettingsOnce()
+        if (settings != null && settings.updatedAt > DEFAULT_SEED_TIMESTAMP) return true
+        return false
+    }
+
+    suspend fun reconcileRemoteSchedules(remoteSchedules: List<MarriageSchedule>) {
+        val localList = dao.getAllSchedulesOnce()
+        val localMap = localList.associateBy { it.id }
+        val remoteIds = remoteSchedules.map { it.id }.toSet()
+
+        val toUpsert = remoteSchedules.mapNotNull { remote ->
+            val local = localMap[remote.id]
+            if (local == null || remote.updatedAt >= local.updatedAt) {
+                remote.toEntity()
+            } else {
+                null
+            }
+        }
+        if (toUpsert.isNotEmpty()) {
+            dao.upsertSchedules(toUpsert)
+        }
+        localList.forEach { local ->
+            if (local.id !in remoteIds) {
+                dao.deleteSchedule(local.id)
+            }
+        }
+    }
+
+    suspend fun pullAllCloudToLocal(uid: String): Result<CloudPullSummary> {
+        val sync = firestoreSync ?: return Result.success(CloudPullSummary())
         return sync.pullAllRemoteDataOnce(uid).map { snapshot ->
             mergeRemoteVillages(snapshot.villages)
             mergeRemoteStaffAccounts(snapshot.staffAccounts)
             mergeRemoteReminderSettings(snapshot.reminderSettings)
-            mergeRemoteSchedules(snapshot.schedules)
-            snapshot.schedules.size
+            if (snapshot.hasForeignWorkspaceData && !snapshot.hasOwnCloudData && !snapshot.isBootstrapAdmin) {
+                reconcileRemoteSchedules(snapshot.schedules)
+            } else {
+                mergeRemoteSchedules(snapshot.schedules)
+            }
+            CloudPullSummary(
+                scheduleCount = snapshot.schedules.size,
+                staffCount = snapshot.staffAccounts.size,
+                hasForeignWorkspaceData = snapshot.hasForeignWorkspaceData,
+                hasOwnCloudData = snapshot.hasOwnCloudData,
+                isBootstrapAdmin = snapshot.isBootstrapAdmin
+            )
         }
     }
 
-    suspend fun syncAllLocalToCloud(): Result<Int> {
+    suspend fun syncAllLocalToCloud(
+        skipSeedCreationForInvitedDevice: Boolean = false,
+        forceRefreshCloudDocs: Boolean = false
+    ): Result<Int> {
         val sync = firestoreSync ?: return Result.success(0)
         return sync.syncAllLocalToCloud(
             villages = getAllVillagesOnce(),
             staffAccounts = getAllStaffAccountsOnce(),
             settings = getReminderSettingsOnce(),
             schedules = getAllSchedulesOnce(),
-            seedTimestampThreshold = DEFAULT_SEED_TIMESTAMP
+            seedTimestampThreshold = DEFAULT_SEED_TIMESTAMP,
+            skipSeedCreationForInvitedDevice = skipSeedCreationForInvitedDevice,
+            forceRefreshCloudDocs = forceRefreshCloudDocs
         )
     }
 
@@ -385,7 +448,8 @@ class KuaRepository(
                 updatedAt = now
             )
             dao.upsertStaffAccount(entity)
-            firestoreSync?.pushStaffAccount(entity.toDomain())
+            val allStaffAfter = getAllStaffAccountsOnce()
+            firestoreSync?.pushStaffAccount(entity.toDomain(), allStaff = allStaffAfter)
             if (cleanEmail.isNotEmpty()) {
                 syncReaderEmailsToCloud()
             }
@@ -458,7 +522,8 @@ class KuaRepository(
                 updatedAt = now
             )
             dao.upsertStaffAccount(entity)
-            firestoreSync?.pushStaffAccount(entity.toDomain())
+            val allStaffAfter = getAllStaffAccountsOnce()
+            firestoreSync?.pushStaffAccount(entity.toDomain(), allStaff = allStaffAfter)
             if (cleanEmail.isNotEmpty()) {
                 syncReaderEmailsToCloud()
             }
@@ -596,7 +661,8 @@ class KuaRepository(
                 )
             }
 
-            firestoreSync?.pushStaffAccount(updatedEntity.toDomain())
+            val allStaffAfter = getAllStaffAccountsOnce()
+            firestoreSync?.pushStaffAccount(updatedEntity.toDomain(), allStaff = allStaffAfter)
             if (cleanEmail != account.googleEmail.trim().lowercase(Locale.ROOT) ||
                 account.resolvedRole() == UserRole.ADMIN
             ) {
@@ -797,9 +863,10 @@ class KuaRepository(
                 whatsappNumber = cleanAdminWa,
                 updatedAt = now
             )
-            firestoreSync?.pushReminderSettings(entity.toDomain(), getAllStaffAccountsOnce())
+            val allStaffAfter = getAllStaffAccountsOnce()
+            firestoreSync?.pushReminderSettings(entity.toDomain(), allStaffAfter)
             dao.getStaffAccountById(DonorojoOfficialDirectory.ADMIN_ACCOUNT_ID)?.let { admin ->
-                firestoreSync?.pushStaffAccount(admin.toDomain())
+                firestoreSync?.pushStaffAccount(admin.toDomain(), allStaff = allStaffAfter)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -879,6 +946,7 @@ class KuaRepository(
                 authorizedPenghuluIds
             }
 
+            val allStaffNow = getAllStaffAccountsOnce()
             val penghulus = dao.getStaffByRoleOnce(UserRole.PENGHULU.code)
             penghulus.forEach { entity ->
                 val shouldBeWaliHakim = entity.id in effectiveAuthorizedIds
@@ -889,7 +957,8 @@ class KuaRepository(
                         updatedAt = now
                     )
                     firestoreSync?.pushStaffAccount(
-                        entity.copy(isWaliHakim = shouldBeWaliHakim, updatedAt = now).toDomain()
+                        account = entity.copy(isWaliHakim = shouldBeWaliHakim, updatedAt = now).toDomain(),
+                        allStaff = allStaffNow
                     )
                 }
             }
@@ -1028,10 +1097,12 @@ class KuaRepository(
                 updatedAt = now
             )
             dao.upsertSchedule(entity)
-            firestoreSync?.pushSchedule(
-                schedule = entity.toDomain(),
-                village = village,
-                allStaff = getAllStaffAccountsOnce()
+            trackCloudResult(
+                firestoreSync?.pushSchedule(
+                    schedule = entity.toDomain(),
+                    village = village,
+                    allStaff = getAllStaffAccountsOnce()
+                )
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1067,13 +1138,15 @@ class KuaRepository(
                 verifiedByName = verifiedByName.trim().take(100),
                 updatedAt = now
             )
-            firestoreSync?.pushScheduleVerification(
-                scheduleId = scheduleId,
-                newStatus = newStatus,
-                documentsComplete = resolvedComplete,
-                checklistCodes = codes,
-                verificationNote = cleanNote,
-                verifiedByName = verifiedByName
+            trackCloudResult(
+                firestoreSync?.pushScheduleVerification(
+                    scheduleId = scheduleId,
+                    newStatus = newStatus,
+                    documentsComplete = resolvedComplete,
+                    checklistCodes = codes,
+                    verificationNote = cleanNote,
+                    verifiedByName = verifiedByName
+                )
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1087,7 +1160,7 @@ class KuaRepository(
         return try {
             require(scheduleId.isNotBlank()) { "ID jadwal tidak boleh kosong." }
             dao.deleteSchedule(scheduleId)
-            firestoreSync?.deleteSchedule(scheduleId)
+            trackCloudResult(firestoreSync?.deleteSchedule(scheduleId))
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1099,8 +1172,18 @@ class KuaRepository(
     private suspend fun syncReaderEmailsToCloud() {
         val sync = firestoreSync ?: return
         val allStaff = getAllStaffAccountsOnce()
-        getAllVillagesOnce().forEach { v -> sync.pushVillage(v, allStaff) }
+        val allVillages = getAllVillagesOnce()
+        val villagesByCode = allVillages.associateBy { it.code }
+        allVillages.forEach { v -> sync.pushVillage(v, allStaff) }
+        allStaff.forEach { acc -> sync.pushStaffAccount(acc, allStaff = allStaff) }
         sync.pushReminderSettings(getReminderSettingsOnce(), allStaff)
+        getAllSchedulesOnce().forEach { schedule ->
+            sync.pushSchedule(
+                schedule = schedule,
+                village = villagesByCode[schedule.villageId],
+                allStaff = allStaff
+            )
+        }
     }
 
     // --- Entity Mappers ---

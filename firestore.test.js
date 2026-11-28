@@ -56,6 +56,7 @@ function makeStaffPayload(ownerUid = OWNER_UID, role = "MODIN", googleEmail = MO
     googleEmail,
     active: true,
     waliHakimAuthorized: role === "PENGHULU",
+    allowedReaderEmails: [MODIN_EMAIL, PENGHULU_EMAIL],
     ownerUid,
     createdAt: created,
     updatedAt: created,
@@ -213,7 +214,15 @@ test("Invited Modin & Penghulu can read synced schedules and update ONLY their o
   // Scoped cross-device reads succeed
   await assertSucceeds(modinDb.collection("marriage_schedules").where("allowedMemberEmails", "array-contains", MODIN_EMAIL).get());
   await assertSucceeds(modinDb.collection("staff_accounts").where("googleEmail", "==", MODIN_EMAIL).get());
+  await assertSucceeds(modinDb.collection("staff_accounts").where("allowedReaderEmails", "array-contains", MODIN_EMAIL).get());
   await assertSucceeds(modinDb.collection("reminder_settings").where("allowedReaderEmails", "array-contains", MODIN_EMAIL).get());
+
+  const penghuluDb = testEnv.authenticatedContext(PENGHULU_UID, {
+    email: PENGHULU_EMAIL,
+    email_verified: true,
+  }).firestore();
+  await assertSucceeds(penghuluDb.collection("marriage_schedules").where("allowedMemberEmails", "array-contains", PENGHULU_EMAIL).get());
+  await assertSucceeds(penghuluDb.collection("staff_accounts").where("allowedReaderEmails", "array-contains", PENGHULU_EMAIL).get());
 
   // Modin CANNOT modify marriage schedules (read-only)
   await assertFails(

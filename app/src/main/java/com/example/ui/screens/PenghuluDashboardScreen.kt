@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
@@ -47,11 +49,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,6 +112,7 @@ fun PenghuluDashboardScreen(
     isSaving: Boolean,
     actionMessage: String?,
     onClearMessage: () -> Unit,
+    onRefreshCloud: () -> Unit = {},
     onSelectPreviewPenghulu: (String?) -> Unit,
     onUpdateOwnProfile: (
         officerName: String,
@@ -359,6 +364,68 @@ fun PenghuluDashboardScreen(
                     }
 
                     PenghuluTab.SCHEDULES -> {
+                    // Cloud sync status & 1-tap refresh banner for cross-device sync
+                    if (cloudSyncStatus.userEmail.isNotBlank()) {
+                        item(key = "penghulu_cloud_sync_bar") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (cloudSyncStatus.isSyncing) Icons.Filled.CloudSync else Icons.Filled.CloudDone,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (cloudSyncStatus.isSyncing) "Menarik data Cloud..." else "Cloud KUA Terhubung",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = cloudSyncStatus.userEmail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onRefreshCloud,
+                                        enabled = !cloudSyncStatus.isSyncing,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("penghulu_refresh_cloud_button")
+                                    ) {
+                                        if (cloudSyncStatus.isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.CloudSync,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Tarik Cloud", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Calendar Sync Card directly on Penghulu dashboard
                     item(key = "penghulu_calendar_sync") {
                         DeviceCalendarSyncCard(
@@ -658,10 +725,15 @@ fun PenghuluDashboardScreen(
                                         } else {
                                             "Belum Ada Jadwal Nikah"
                                         },
-                                        description = if (onlyMySchedules) {
-                                            "Saat Admin KUA Donorojo menunjuk $activePenghuluDisplay pada jadwal akad, jadwal akan otomatis tampil di sini dan siap ditautkan ke Kalender HP."
-                                        } else {
-                                            "Belum ada pendaftaran nikah tercatat di KUA Donorojo."
+                                        description = buildString {
+                                            if (onlyMySchedules) {
+                                                append("Saat Admin KUA Donorojo menunjuk $activePenghuluDisplay pada jadwal akad, jadwal akan otomatis tampil di sini dan siap ditautkan ke Kalender HP.")
+                                            } else {
+                                                append("Belum ada pendaftaran nikah tercatat di KUA Donorojo.")
+                                            }
+                                            if (cloudSyncStatus.userEmail.isNotBlank()) {
+                                                append(" Pastikan Admin KUA mengisi email ${cloudSyncStatus.userEmail} di tab Akun lalu ketuk Tarik Cloud.")
+                                            }
                                         }
                                     )
                                 }
