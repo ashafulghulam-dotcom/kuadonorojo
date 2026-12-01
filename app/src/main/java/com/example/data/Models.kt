@@ -298,8 +298,13 @@ data class MarriageSchedule(
     val registrationNumber: String = "",
     val groomName: String = "",
     val groomNik: String = "",
+    val groomBin: String = "",
+    val groomAddress: String = "",
     val brideName: String = "",
     val brideNik: String = "",
+    val brideBinti: String = "",
+    val brideAddress: String = "",
+    val catinWhatsapp: String = "",
     val villageId: String = "",
     val villageName: String = "",
     val modinAccountId: String = "",
@@ -326,7 +331,12 @@ data class MarriageSchedule(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
-    fun resolvedStatus(): ValidationStatus = ValidationStatus.fromCode(validationStatus)
+    fun storedStatus(): ValidationStatus = ValidationStatus.fromCode(validationStatus)
+    fun isWeddingDatePassed(todayIso: String = todayIsoDate()): Boolean =
+        isWeddingDatePassed(weddingDate, todayIso)
+
+    fun resolvedStatus(): ValidationStatus =
+        resolveEffectiveValidationStatus(storedStatus(), weddingDate)
     fun resolvedLocationType(): LocationType = LocationType.fromCode(locationType)
     fun resolvedWaliStatus(): WaliStatus = WaliStatus.fromCode(waliStatus)
     fun resolvedChecklist(): DocumentChecklist =
@@ -368,8 +378,13 @@ data class ScheduleDraft(
     val registrationNumber: String = "",
     val groomName: String = "",
     val groomNik: String = "",
+    val groomBin: String = "",
+    val groomAddress: String = "",
     val brideName: String = "",
     val brideNik: String = "",
+    val brideBinti: String = "",
+    val brideAddress: String = "",
+    val catinWhatsapp: String = "",
     val villageId: String = "",
     val villageName: String = "",
     val modinAccountId: String = "",
@@ -493,6 +508,29 @@ object DonorojoOfficialDirectory {
 fun todayIsoDate(): String {
     val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     return formatter.format(Date())
+}
+
+private val ISO_DATE_REGEX = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+fun isWeddingDatePassed(isoDate: String, todayIso: String = todayIsoDate()): Boolean {
+    val clean = isoDate.trim()
+    if (clean.length != 10 || !ISO_DATE_REGEX.matches(clean)) return false
+    return clean < todayIso
+}
+
+fun resolveEffectiveValidationStatus(
+    storedStatus: ValidationStatus,
+    weddingDateIso: String,
+    todayIso: String = todayIsoDate()
+): ValidationStatus {
+    return if (storedStatus != ValidationStatus.DIBATALKAN &&
+        storedStatus != ValidationStatus.SELESAI &&
+        isWeddingDatePassed(weddingDateIso, todayIso)
+    ) {
+        ValidationStatus.SELESAI
+    } else {
+        storedStatus
+    }
 }
 
 fun daysUntilWedding(isoDate: String): Int? {

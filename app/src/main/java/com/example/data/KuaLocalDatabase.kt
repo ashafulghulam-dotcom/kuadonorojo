@@ -47,8 +47,13 @@ data class MarriageScheduleEntity(
     val registrationNumber: String,
     val groomName: String,
     val groomNik: String,
+    val groomBin: String = "",
+    val groomAddress: String = "",
     val brideName: String,
     val brideNik: String,
+    val brideBinti: String = "",
+    val brideAddress: String = "",
+    val catinWhatsapp: String = "",
     val villageId: String,
     val villageName: String,
     val modinAccountId: String,
@@ -193,6 +198,18 @@ interface KuaDao {
         updatedAt: Long
     )
 
+    @Query(
+        "UPDATE marriage_schedules SET validationStatus = 'SELESAI', updatedAt = :updatedAt " +
+            "WHERE id = :id AND validationStatus NOT IN ('SELESAI', 'DIBATALKAN')"
+    )
+    suspend fun markScheduleCompleted(id: String, updatedAt: Long)
+
+    @Query(
+        "UPDATE marriage_schedules SET validationStatus = 'SELESAI' " +
+            "WHERE id = :id AND validationStatus NOT IN ('SELESAI', 'DIBATALKAN')"
+    )
+    suspend fun markScheduleCompletedLocalOnly(id: String)
+
     @Query("DELETE FROM marriage_schedules WHERE id = :id")
     suspend fun deleteSchedule(id: String)
 
@@ -225,7 +242,7 @@ interface KuaDao {
         MarriageScheduleEntity::class,
         ReminderSettingsEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class KuaLocalDatabase : RoomDatabase() {
@@ -327,6 +344,26 @@ abstract class KuaLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN groomBin TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN groomAddress TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN brideBinti TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN brideAddress TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN catinWhatsapp TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): KuaLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -340,7 +377,8 @@ abstract class KuaLocalDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

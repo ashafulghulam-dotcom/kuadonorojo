@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +67,8 @@ import com.example.data.WaliReferenceData
 import com.example.data.WaliStatus
 import com.example.data.formatIndonesianDate
 import com.example.data.generateRegistrationNumber
+import com.example.data.isWeddingDatePassed
+import com.example.data.resolveEffectiveValidationStatus
 import com.example.data.todayIsoDate
 import com.example.ui.components.DispensasiKawinAlertCard
 import com.example.ui.components.DocumentChecklistEditor
@@ -73,6 +76,8 @@ import com.example.ui.components.NikAgeInlineBadge
 import com.example.ui.theme.ErrorContainerLight
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.OnErrorContainerLight
+import com.example.ui.theme.StatusCompletedBg
+import com.example.ui.theme.StatusCompletedFg
 import com.example.ui.theme.StatusPendingBg
 import com.example.ui.theme.StatusPendingFg
 import com.example.util.ConflictSeverity
@@ -113,8 +118,13 @@ fun ScheduleFormSheet(
     }
     var groomName by remember { mutableStateOf(existingSchedule?.groomName ?: "") }
     var groomNik by remember { mutableStateOf(existingSchedule?.groomNik ?: "") }
+    var groomBin by remember { mutableStateOf(existingSchedule?.groomBin ?: "") }
+    var groomAddress by remember { mutableStateOf(existingSchedule?.groomAddress ?: "") }
     var brideName by remember { mutableStateOf(existingSchedule?.brideName ?: "") }
     var brideNik by remember { mutableStateOf(existingSchedule?.brideNik ?: "") }
+    var brideBinti by remember { mutableStateOf(existingSchedule?.brideBinti ?: "") }
+    var brideAddress by remember { mutableStateOf(existingSchedule?.brideAddress ?: "") }
+    var catinWhatsapp by remember { mutableStateOf(existingSchedule?.catinWhatsapp ?: "") }
     var selectedVillage by remember { mutableStateOf(initialVillage) }
 
     val villageModins = remember(staffAccounts, selectedVillage) {
@@ -180,33 +190,73 @@ fun ScheduleFormSheet(
     val initialPenghuluAccount = remember(existingSchedule, staffAccounts) {
         val pId = existingSchedule?.penghuluAccountId.orEmpty()
         val pName = existingSchedule?.penghuluName.orEmpty()
+        val isExistingWaliHakim = existingSchedule?.resolvedWaliStatus() == WaliStatus.WALI_HAKIM
+        val whId = if (isExistingWaliHakim) existingSchedule?.waliHakimAccountId.orEmpty() else ""
+        val whName = if (isExistingWaliHakim) existingSchedule?.waliName.orEmpty() else ""
         when {
             pId.isNotBlank() -> staffAccounts.firstOrNull { it.id == pId }
             pName.isNotBlank() -> staffAccounts.firstOrNull {
                 it.resolvedRole() == UserRole.PENGHULU && it.officerName.equals(pName, ignoreCase = true)
             }
+            whId.isNotBlank() -> staffAccounts.firstOrNull { it.id == whId }
+            whName.isNotBlank() -> staffAccounts.firstOrNull {
+                it.resolvedRole() == UserRole.PENGHULU && it.officerName.equals(whName, ignoreCase = true)
+            }
             else -> null
         }
     }
 
+    val existingAttendingPenghuluFallbackName = remember(existingSchedule) {
+        when {
+            existingSchedule == null -> ""
+            existingSchedule.penghuluName.isNotBlank() -> existingSchedule.penghuluName
+            existingSchedule.resolvedWaliStatus() == WaliStatus.WALI_HAKIM -> existingSchedule.waliName
+            else -> ""
+        }
+    }
+
     var selectedPenghuluId by remember {
-        mutableStateOf(initialPenghuluAccount?.id ?: existingSchedule?.penghuluAccountId.orEmpty())
+        mutableStateOf(
+            initialPenghuluAccount?.id
+                ?: existingSchedule?.penghuluAccountId?.takeIf { it.isNotBlank() }
+                ?: if (existingSchedule?.resolvedWaliStatus() == WaliStatus.WALI_HAKIM) {
+                    existingSchedule.waliHakimAccountId
+                } else {
+                    ""
+                }
+        )
     }
     var useManualPenghulu by remember {
         mutableStateOf(
             existingSchedule != null &&
-                existingSchedule.penghuluName.isNotBlank() &&
+                existingAttendingPenghuluFallbackName.isNotBlank() &&
                 initialPenghuluAccount == null
         )
     }
     var manualPenghuluName by remember {
         mutableStateOf(
             if (existingSchedule != null && initialPenghuluAccount == null) {
-                existingSchedule.penghuluName
+                existingAttendingPenghuluFallbackName.take(100)
             } else {
                 ""
             }
         )
+    }
+
+    fun syncAttendingPenghuluWithWaliHakim(
+        accountId: String,
+        isManual: Boolean,
+        manualName: String
+    ) {
+        if (!isManual && accountId.isNotBlank()) {
+            selectedPenghuluId = accountId
+            useManualPenghulu = false
+            manualPenghuluName = ""
+        } else if (isManual && manualName.isNotBlank()) {
+            selectedPenghuluId = ""
+            useManualPenghulu = true
+            manualPenghuluName = manualName.take(100)
+        }
     }
 
     // Wali Nikah state (Wali Nasab / Wali Hakim)
@@ -659,6 +709,31 @@ fun ScheduleFormSheet(
             }
 
             OutlinedTextField(
+                value = groomBin,
+                onValueChange = { groomBin = it.take(100) },
+                label = { Text("Bin (Nama Ayah Calon Suami)") },
+                placeholder = { Text("Contoh: H. Suparman (untuk Pengumuman Kehendak Nikah)") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("form_groom_bin")
+            )
+
+            OutlinedTextField(
+                value = groomAddress,
+                onValueChange = { groomAddress = it.take(250) },
+                label = { Text("Alamat Calon Suami") },
+                placeholder = { Text("Contoh: Desa Clering RT 02 RW 01, Donorojo") },
+                minLines = 1,
+                maxLines = 2,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("form_groom_address")
+            )
+
+            OutlinedTextField(
                 value = brideName,
                 onValueChange = { brideName = it.take(100) },
                 label = { Text("Nama Calon Istri *") },
@@ -684,6 +759,51 @@ fun ScheduleFormSheet(
                 NikAgeInlineBadge(
                     analysis = coupleAgeCheck.bride,
                     roleLabel = "Calon Istri"
+                )
+            }
+
+            OutlinedTextField(
+                value = brideBinti,
+                onValueChange = { brideBinti = it.take(100) },
+                label = { Text("Binti (Nama Ayah Calon Istri)") },
+                placeholder = { Text("Contoh: Abdul Rohman (untuk Pengumuman Kehendak Nikah)") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("form_bride_binti")
+            )
+
+            OutlinedTextField(
+                value = brideAddress,
+                onValueChange = { brideAddress = it.take(250) },
+                label = { Text("Alamat Calon Istri") },
+                placeholder = { Text("Contoh: Desa Tulakan RT 03 RW 02, Donorojo") },
+                minLines = 1,
+                maxLines = 2,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("form_bride_address")
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = catinWhatsapp,
+                    onValueChange = { catinWhatsapp = it.filter { c -> c.isDigit() || c == '+' || c == ' ' || c == '-' }.take(30) },
+                    label = { Text("Nomor WhatsApp Catin (untuk Pengumuman Kehendak Nikah)") },
+                    placeholder = { Text("Contoh: 081234567890") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("form_catin_whatsapp")
+                )
+                Text(
+                    text = "Dipakai untuk mengirim poster resmi Pengumuman Kehendak Nikah langsung ke WhatsApp Catin.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -864,9 +984,17 @@ fun ScheduleFormSheet(
                 }
 
                 Text(
-                    text = "${activePenghulus.size} akun Penghulu aktif terdaftar. Pilih akun Penghulu agar jadwal tampil otomatis di Dasbor Penghulu.",
+                    text = if (waliStatus == WaliStatus.WALI_HAKIM) {
+                        "Terisi otomatis sesuai Penghulu yang ditunjuk sebagai Wali Hakim (dapat diubah manual jika diperlukan)."
+                    } else {
+                        "${activePenghulus.size} akun Penghulu aktif terdaftar. Pilih akun Penghulu agar jadwal tampil otomatis di Dasbor Penghulu."
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (waliStatus == WaliStatus.WALI_HAKIM) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
 
@@ -910,17 +1038,23 @@ fun ScheduleFormSheet(
                                     .height(48.dp)
                                     .clickable {
                                         waliStatus = option
-                                        if (option == WaliStatus.WALI_HAKIM &&
-                                            selectedWaliHakimId.isBlank() &&
-                                            manualWaliHakimName.isBlank()
-                                        ) {
-                                            if (defaultWaliHakimAccount != null) {
-                                                selectedWaliHakimId = defaultWaliHakimAccount.id
-                                                useManualWaliHakim = false
-                                            } else if (reminderSettings.defaultWaliHakimName.isNotBlank()) {
-                                                useManualWaliHakim = true
-                                                manualWaliHakimName = reminderSettings.defaultWaliHakimName
+                                        if (option == WaliStatus.WALI_HAKIM) {
+                                            if (selectedWaliHakimId.isBlank() && manualWaliHakimName.isBlank()) {
+                                                if (defaultWaliHakimAccount != null) {
+                                                    selectedWaliHakimId = defaultWaliHakimAccount.id
+                                                    useManualWaliHakim = false
+                                                    manualWaliHakimName = ""
+                                                } else if (reminderSettings.defaultWaliHakimName.isNotBlank()) {
+                                                    selectedWaliHakimId = ""
+                                                    useManualWaliHakim = true
+                                                    manualWaliHakimName = reminderSettings.defaultWaliHakimName
+                                                }
                                             }
+                                            syncAttendingPenghuluWithWaliHakim(
+                                                accountId = selectedWaliHakimId,
+                                                isManual = useManualWaliHakim,
+                                                manualName = manualWaliHakimName
+                                            )
                                         }
                                     }
                                     .testTag("form_wali_status_${option.code.lowercase()}")
@@ -1113,6 +1247,11 @@ fun ScheduleFormSheet(
                                             selectedWaliHakimId = penghulu.id
                                             useManualWaliHakim = false
                                             manualWaliHakimName = ""
+                                            syncAttendingPenghuluWithWaliHakim(
+                                                accountId = penghulu.id,
+                                                isManual = false,
+                                                manualName = ""
+                                            )
                                             waliHakimDropdownExpanded = false
                                         }
                                     )
@@ -1133,6 +1272,11 @@ fun ScheduleFormSheet(
                                             selectedWaliHakimId = penghulu.id
                                             useManualWaliHakim = false
                                             manualWaliHakimName = ""
+                                            syncAttendingPenghuluWithWaliHakim(
+                                                accountId = penghulu.id,
+                                                isManual = false,
+                                                manualName = ""
+                                            )
                                             waliHakimDropdownExpanded = false
                                         }
                                     )
@@ -1148,6 +1292,13 @@ fun ScheduleFormSheet(
                                     onClick = {
                                         selectedWaliHakimId = ""
                                         useManualWaliHakim = true
+                                        if (manualWaliHakimName.isNotBlank()) {
+                                            syncAttendingPenghuluWithWaliHakim(
+                                                accountId = "",
+                                                isManual = true,
+                                                manualName = manualWaliHakimName
+                                            )
+                                        }
                                         waliHakimDropdownExpanded = false
                                     }
                                 )
@@ -1157,7 +1308,15 @@ fun ScheduleFormSheet(
                         if (useManualWaliHakim) {
                             OutlinedTextField(
                                 value = manualWaliHakimName,
-                                onValueChange = { manualWaliHakimName = it.take(120) },
+                                onValueChange = {
+                                    val updated = it.take(120)
+                                    manualWaliHakimName = updated
+                                    if (waliStatus == WaliStatus.WALI_HAKIM) {
+                                        selectedPenghuluId = ""
+                                        useManualPenghulu = updated.isNotBlank()
+                                        manualPenghuluName = updated.take(100)
+                                    }
+                                },
                                 label = { Text("Nama Penghulu / Kepala KUA Wali Hakim *") },
                                 placeholder = { Text("Contoh: H. Ahmad Fauzi, S.Ag.") },
                                 singleLine = true,
@@ -1165,6 +1324,21 @@ fun ScheduleFormSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("form_wali_hakim_manual_input")
+                            )
+                        }
+
+                        val currentAttendingLabel = when {
+                            useManualPenghulu -> manualPenghuluName.trim()
+                            selectedPenghuluAccount != null -> selectedPenghuluAccount.officerName
+                            else -> ""
+                        }
+                        if (currentAttendingLabel.isNotBlank()) {
+                            Text(
+                                text = "Penghulu yang menghadiri otomatis terisi: $currentAttendingLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("form_wali_hakim_auto_penghulu_info")
                             )
                         }
 
@@ -1324,9 +1498,16 @@ fun ScheduleFormSheet(
             }
 
             // Validation Status selector
+            val isDatePassed = isWeddingDatePassed(weddingDate)
+            val effectiveFormStatus = resolveEffectiveValidationStatus(validationStatus, weddingDate)
+            val selectableStatuses = if (isDatePassed) {
+                listOf(ValidationStatus.SELESAI, ValidationStatus.DIBATALKAN)
+            } else {
+                ValidationStatus.entries
+            }
             Box(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
-                    value = validationStatus.label,
+                    value = effectiveFormStatus.label,
                     onValueChange = {},
                     readOnly = true,
                     label = { Text("Status Validasi KUA") },
@@ -1343,13 +1524,39 @@ fun ScheduleFormSheet(
                     expanded = statusDropdownExpanded,
                     onDismissRequest = { statusDropdownExpanded = false }
                 ) {
-                    ValidationStatus.entries.forEach { st ->
+                    selectableStatuses.forEach { st ->
                         DropdownMenuItem(
                             text = { Text(st.label) },
                             onClick = {
                                 validationStatus = st
                                 statusDropdownExpanded = false
                             }
+                        )
+                    }
+                }
+            }
+            if (isDatePassed && effectiveFormStatus == ValidationStatus.SELESAI) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = StatusCompletedBg,
+                    border = BorderStroke(1.dp, StatusCompletedFg.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TaskAlt,
+                            contentDescription = null,
+                            tint = StatusCompletedFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Tanggal akad sudah terlewati — status otomatis menjadi Akad Selesai (kecuali dipilih Dibatalkan / Tunda).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusCompletedFg
                         )
                     }
                 }
@@ -1421,12 +1628,6 @@ fun ScheduleFormSheet(
                         } else {
                             selectedModinAccount?.officerName.orEmpty()
                         }
-                        val resolvedPenghuluId = if (useManualPenghulu) "" else selectedPenghuluAccount?.id.orEmpty()
-                        val resolvedPenghuluName = if (useManualPenghulu) {
-                            manualPenghuluName.trim()
-                        } else {
-                            selectedPenghuluAccount?.officerName.orEmpty()
-                        }
                         val resolvedWaliRel = if (waliStatus == WaliStatus.WALI_NASAB) {
                             if (useManualWaliRelationship) manualWaliRelationship.trim() else selectedWaliRelationship
                         } else {
@@ -1443,6 +1644,28 @@ fun ScheduleFormSheet(
                             manualWaliHakimName.trim()
                         } else {
                             selectedWaliHakimAccount?.officerName.orEmpty()
+                        }
+                        val basePenghuluId = if (useManualPenghulu) "" else selectedPenghuluAccount?.id.orEmpty()
+                        val basePenghuluName = if (useManualPenghulu) {
+                            manualPenghuluName.trim()
+                        } else {
+                            selectedPenghuluAccount?.officerName.orEmpty()
+                        }
+                        val resolvedPenghuluId = if (waliStatus == WaliStatus.WALI_HAKIM &&
+                            basePenghuluId.isBlank() &&
+                            basePenghuluName.isBlank()
+                        ) {
+                            resolvedWaliHakimId
+                        } else {
+                            basePenghuluId
+                        }
+                        val resolvedPenghuluName = if (waliStatus == WaliStatus.WALI_HAKIM &&
+                            basePenghuluId.isBlank() &&
+                            basePenghuluName.isBlank()
+                        ) {
+                            resolvedWaliName.take(100)
+                        } else {
+                            basePenghuluName
                         }
                         val resolvedWaliReason = if (waliStatus == WaliStatus.WALI_HAKIM) {
                             if (useManualWaliHakimReason) manualWaliHakimReason.trim() else selectedWaliHakimReason
@@ -1472,8 +1695,13 @@ fun ScheduleFormSheet(
                                     registrationNumber = regNumber.trim(),
                                     groomName = groomName.trim(),
                                     groomNik = groomNik.trim(),
+                                    groomBin = groomBin.trim(),
+                                    groomAddress = groomAddress.trim(),
                                     brideName = brideName.trim(),
                                     brideNik = brideNik.trim(),
+                                    brideBinti = brideBinti.trim(),
+                                    brideAddress = brideAddress.trim(),
+                                    catinWhatsapp = catinWhatsapp.trim(),
                                     villageId = village.code,
                                     villageName = village.name,
                                     modinAccountId = resolvedModinId,
@@ -1496,7 +1724,7 @@ fun ScheduleFormSheet(
                                     },
                                     waliHakimAccountId = resolvedWaliHakimId,
                                     waliHakimReason = resolvedWaliReason,
-                                    validationStatus = validationStatus,
+                                    validationStatus = resolveEffectiveValidationStatus(validationStatus, weddingDate),
                                     documentsComplete = documentsComplete || documentChecklist.isAllMandatoryComplete,
                                     documentChecklist = documentChecklist,
                                     verificationNote = verificationNote.trim()
@@ -1541,7 +1769,11 @@ fun ScheduleFormSheet(
                         if (millis != null) {
                             val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                             formatter.timeZone = TimeZone.getTimeZone("UTC")
-                            weddingDate = formatter.format(Date(millis))
+                            val pickedDate = formatter.format(Date(millis))
+                            weddingDate = pickedDate
+                            if (isWeddingDatePassed(pickedDate) && validationStatus != ValidationStatus.DIBATALKAN) {
+                                validationStatus = ValidationStatus.SELESAI
+                            }
                         }
                         showDatePicker = false
                     }

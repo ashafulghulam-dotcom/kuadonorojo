@@ -167,8 +167,13 @@ object KuaDataTransferManager {
                                 put("registrationNumber", s.registrationNumber)
                                 put("groomName", s.groomName)
                                 put("groomNik", s.groomNik)
+                                put("groomBin", s.groomBin)
+                                put("groomAddress", s.groomAddress)
                                 put("brideName", s.brideName)
                                 put("brideNik", s.brideNik)
+                                put("brideBinti", s.brideBinti)
+                                put("brideAddress", s.brideAddress)
+                                put("catinWhatsapp", s.catinWhatsapp)
                                 put("villageId", s.villageId)
                                 put("villageName", s.villageName)
                                 put("modinAccountId", s.modinAccountId)
@@ -187,7 +192,7 @@ object KuaDataTransferManager {
                                 put("waliAddress", s.waliAddress)
                                 put("waliHakimAccountId", s.waliHakimAccountId)
                                 put("waliHakimReason", s.waliHakimReason)
-                                put("validationStatus", s.validationStatus)
+                                put("validationStatus", s.resolvedStatus().code)
                                 put("documentsComplete", s.documentsComplete)
                                 put("documentChecklistCodes", s.documentChecklistCodes)
                                 put("verificationNote", s.verificationNote)
@@ -299,8 +304,13 @@ object KuaDataTransferManager {
                             registrationNumber = reg,
                             groomName = groom,
                             groomNik = o.optString("groomNik"),
+                            groomBin = o.optString("groomBin"),
+                            groomAddress = o.optString("groomAddress"),
                             brideName = bride,
                             brideNik = o.optString("brideNik"),
+                            brideBinti = o.optString("brideBinti"),
+                            brideAddress = o.optString("brideAddress"),
+                            catinWhatsapp = o.optString("catinWhatsapp"),
                             villageId = o.optString("villageId"),
                             villageName = o.optString("villageName"),
                             modinAccountId = o.optString("modinAccountId"),

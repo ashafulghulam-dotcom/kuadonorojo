@@ -96,6 +96,7 @@ class KuaViewModel(
                     !pullSummary.hasOwnCloudData &&
                     !pullSummary.isBootstrapAdmin
                 restoreSavedStaffSessionIfAvailable()
+                repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
                 onScheduleReminderAlarm(repository.getReminderSettingsOnce())
                 startCloudRealtimeSync(sync)
 
@@ -148,6 +149,7 @@ class KuaViewModel(
                 }
             } else {
                 restoreSavedStaffSessionIfAvailable()
+                repository.autoCompletePastSchedules(canPushToCloud = false)
                 onScheduleReminderAlarm(repository.getReminderSettingsOnce())
                 _cloudSyncStatus.update { current ->
                     current.copy(
@@ -277,6 +279,7 @@ class KuaViewModel(
                 }
                 .collect { batch ->
                     repository.mergeRemoteSchedules(batch.schedules)
+                    repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
                     markCloudSyncTick(scheduleCount = batch.schedules.size)
                 }
         }
@@ -292,8 +295,20 @@ class KuaViewModel(
                     } else {
                         repository.mergeRemoteSchedules(batch.schedules)
                     }
+                    repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
                     markCloudSyncTick(scheduleCount = batch.schedules.size)
                 }
+        }
+    }
+
+    private fun canAutoPushScheduleStatus(): Boolean {
+        if (firestoreSync == null) return false
+        return !isInvitedOfficerWorkspace || _activeStaffAccount.value?.resolvedRole() == UserRole.ADMIN
+    }
+
+    fun refreshAutoCompletedSchedules() {
+        viewModelScope.launch {
+            repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
         }
     }
 
@@ -495,6 +510,7 @@ class KuaViewModel(
             val pullSummary = pullRes.getOrNull()
             val activeRole = _activeStaffAccount.value?.resolvedRole()
             val shouldSkipPush = isInvitedOfficerWorkspace && activeRole != UserRole.ADMIN
+            repository.autoCompletePastSchedules(canPushToCloud = !shouldSkipPush)
             val result = repository.syncAllLocalToCloud(
                 skipSeedCreationForInvitedDevice = shouldSkipPush,
                 forceRefreshCloudDocs = true
@@ -539,6 +555,7 @@ class KuaViewModel(
                     if (summary.hasForeignWorkspaceData) {
                         isInvitedOfficerWorkspace = true
                     }
+                    repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
                     _cloudSyncStatus.update {
                         it.copy(
                             isSyncing = false,
@@ -892,13 +909,13 @@ class KuaViewModel(
             )
             _isSaving.value = false
             result.fold(
-                onSuccess = {
+                onSuccess = { savedStatus ->
                     val cloudErr = repository.lastCloudWriteError
                     if (cloudErr != null) {
                         _cloudSyncStatus.update { it.copy(errorMessage = cloudErr) }
                         _actionMessage.value = "Validasi tersimpan lokal, belum terkirim ke Cloud. Ketuk Sinkronkan Cloud di tab Akun."
                     } else {
-                        _actionMessage.value = "Status validasi & checklist berkas diperbarui ke \"${newStatus.label}\"."
+                        _actionMessage.value = "Status validasi & checklist berkas diperbarui ke \"${savedStatus.label}\"."
                     }
                     onSuccess()
                 },

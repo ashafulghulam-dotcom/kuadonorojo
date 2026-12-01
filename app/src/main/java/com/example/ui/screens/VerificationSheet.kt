@@ -40,12 +40,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.TaskAlt
 import com.example.data.DocumentChecklist
 import com.example.data.MarriageSchedule
 import com.example.data.ValidationStatus
+import com.example.data.formatIndonesianDate
 import com.example.ui.components.DispensasiKawinAlertCard
 import com.example.ui.components.DocumentChecklistEditor
 import com.example.ui.components.visuals
+import com.example.ui.theme.StatusCompletedBg
+import com.example.ui.theme.StatusCompletedFg
 import com.example.util.NikAgeValidator
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,26 +122,62 @@ fun VerificationSheet(
                 }
             )
 
+            val isDatePassed = remember(schedule.weddingDate) { schedule.isWeddingDatePassed() }
+
             Text(
                 text = "Pilih Status Validasi",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            if (isDatePassed) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = StatusCompletedBg,
+                    border = BorderStroke(1.dp, StatusCompletedFg.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TaskAlt,
+                            contentDescription = null,
+                            tint = StatusCompletedFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Tanggal akad (${formatIndonesianDate(schedule.weddingDate)}) sudah terlewati. Status otomatis menjadi Akad Selesai kecuali diubah ke Dibatalkan / Tunda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusCompletedFg
+                        )
+                    }
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ValidationStatus.entries.forEach { status ->
+                    val isSelectable = !isDatePassed ||
+                        status == ValidationStatus.SELESAI ||
+                        status == ValidationStatus.DIBATALKAN
                     val isSelected = selectedStatus == status
                     val visuals = status.visuals()
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) visuals.bgColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.surface,
+                        color = when {
+                            isSelected -> visuals.bgColor.copy(alpha = 0.85f)
+                            !isSelectable -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            else -> MaterialTheme.colorScheme.surface
+                        },
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) visuals.fgColor else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
+                            .clickable(enabled = isSelectable) {
                                 selectedStatus = status
                                 if (status == ValidationStatus.TERVERIFIKASI || status == ValidationStatus.SELESAI) {
                                     if (!checklist.isAllMandatoryComplete) {
@@ -156,19 +196,31 @@ fun VerificationSheet(
                             Icon(
                                 imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                                 contentDescription = null,
-                                tint = if (isSelected) visuals.fgColor else MaterialTheme.colorScheme.outline,
+                                tint = when {
+                                    isSelected -> visuals.fgColor
+                                    !isSelectable -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = status.label,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = if (isSelected) visuals.fgColor else MaterialTheme.colorScheme.onSurface
+                                    color = when {
+                                        isSelected -> visuals.fgColor
+                                        !isSelectable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                                 Text(
                                     text = status.description,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSelected) visuals.fgColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isSelected -> visuals.fgColor.copy(alpha = 0.85f)
+                                        !isSelectable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         }

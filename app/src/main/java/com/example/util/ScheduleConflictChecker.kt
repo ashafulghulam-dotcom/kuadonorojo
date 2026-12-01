@@ -84,7 +84,10 @@ object ScheduleConflictChecker {
 
             // 2. Wali Hakim overlap check (±90 min) when distinct from Penghulu
             if (waliStatus == WaliStatus.WALI_HAKIM && (cleanWaliHakimId.isNotBlank() || cleanWaliHakimName.isNotBlank())) {
-                val sameAsPenghulu = cleanWaliHakimId.isNotBlank() && cleanWaliHakimId == cleanPenghuluId
+                val sameAsPenghulu = (cleanWaliHakimId.isNotBlank() && cleanWaliHakimId == cleanPenghuluId) ||
+                    (cleanWaliHakimId.isBlank() && cleanPenghuluId.isBlank() &&
+                        cleanWaliHakimName.isNotBlank() &&
+                        cleanWaliHakimName.equals(cleanPenghuluName, ignoreCase = true))
                 if (!sameAsPenghulu) {
                     val waliOverlap = (cleanWaliHakimId.isNotBlank() &&
                         (other.waliHakimAccountId == cleanWaliHakimId || other.penghuluAccountId == cleanWaliHakimId)) ||

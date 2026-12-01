@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarViewMonth
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EventNote
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ManageAccounts
@@ -141,6 +143,7 @@ fun PenghuluDashboardScreen(
     var onlyMySchedules by remember { mutableStateOf(true) }
     var detailSchedule by remember { mutableStateOf<MarriageSchedule?>(null) }
     var showCalendarPrintSheet by remember { mutableStateOf(false) }
+    var showKehendakNikahSheet by remember { mutableStateOf(false) }
     var hasNotifPermission by remember {
         mutableStateOf(SmartReminderManager.hasNotificationPermission(context))
     }
@@ -473,7 +476,7 @@ fun PenghuluDashboardScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Format papan jadwal 6 kolom siap unduh PDF & cetak landscape A4.",
+                                        text = "Format papan jadwal 6 kolom siap unduh PDF, JPG/PNG & cetak landscape A4.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -500,6 +503,82 @@ fun PenghuluDashboardScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onTertiary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pengumuman Kehendak Nikah Card for Penghulu
+                    item(key = "penghulu_kehendak_nikah_card") {
+                        Surface(
+                            onClick = { showKehendakNikahSheet = true },
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("card_open_kehendak_nikah_penghulu")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Campaign,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier
+                                            .padding(10.dp)
+                                            .size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pengumuman Kehendak Nikah",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Poster resmi PMA 30/2024 siap unduh JPG/PNG & kirim langsung ke WA Catin.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondary
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "WA Catin",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondary
                                         )
                                     }
                                 }
@@ -841,6 +920,21 @@ fun PenghuluDashboardScreen(
             penghuluAccounts = penghuluAccounts,
             defaultPenghuluId = null,
             onDismiss = { showCalendarPrintSheet = false },
+            onPostMessage = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+        )
+    }
+
+    if (showKehendakNikahSheet) {
+        val resolvedAdminWa = remember(reminderSettings, allAccounts) {
+            SmartReminderManager.resolveAdminWhatsappNumber(reminderSettings, allAccounts)
+        }
+        KehendakNikahSheet(
+            schedules = allSchedules,
+            adminWhatsappNumber = resolvedAdminWa,
+            appPreference = reminderSettings.resolvedAdminWhatsappApp(),
+            onDismiss = { showKehendakNikahSheet = false },
             onPostMessage = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
             }

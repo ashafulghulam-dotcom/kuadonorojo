@@ -107,6 +107,13 @@ object MonthlyCalendarA4LandscapePdfGenerator {
         return "Jadwal_Bulanan_A4_KUA_Donorojo_${period}${suffix}.pdf"
     }
 
+    fun suggestedImageFileName(
+        config: MonthlyCalendarPrintConfig,
+        format: ExportImageFormat
+    ): String {
+        return suggestedFileName(config).removeSuffix(".pdf") + ".${format.extension}"
+    }
+
     fun filterSchedules(
         allSchedules: List<MarriageSchedule>,
         config: MonthlyCalendarPrintConfig
@@ -181,6 +188,20 @@ object MonthlyCalendarA4LandscapePdfGenerator {
         )
         canvas.restore()
         return bitmap
+    }
+
+    fun renderHighResBitmap(
+        config: MonthlyCalendarPrintConfig,
+        allSchedules: List<MarriageSchedule>,
+        penghuluAccounts: List<StaffAccount>,
+        targetWidthPx: Int = 2480
+    ): Bitmap {
+        return renderPreviewBitmap(
+            config = config,
+            allSchedules = allSchedules,
+            penghuluAccounts = penghuluAccounts,
+            targetWidthPx = targetWidthPx
+        )
     }
 
     fun launchA4LandscapePrintJob(

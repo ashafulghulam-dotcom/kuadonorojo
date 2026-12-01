@@ -108,7 +108,7 @@ fun WaliHakimSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Centang Penghulu KUA yang ditugaskan menjadi Wali Hakim dan pilih satu sebagai Wali Hakim Utama (terisi otomatis saat input nikah Wali Hakim).",
+                    text = "Centang Penghulu KUA yang ditugaskan menjadi Wali Hakim dan pilih satu sebagai Wali Hakim Utama (otomatis terisi sebagai Wali Hakim sekaligus Penghulu yang menghadiri saat input nikah Wali Hakim).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

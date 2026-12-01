@@ -362,7 +362,12 @@ class KuaRepository(
             }
             if (payload.schedules.isNotEmpty()) {
                 dao.upsertSchedules(
-                    payload.schedules.map { it.copy(updatedAt = maxOf(it.updatedAt, now)).toEntity() }
+                    payload.schedules.map { schedule ->
+                        schedule.copy(
+                            validationStatus = schedule.resolvedStatus().code,
+                            updatedAt = maxOf(schedule.updatedAt, now)
+                        ).toEntity()
+                    }
                 )
             }
             payload.reminderSettings?.let { settings ->
@@ -1004,6 +1009,40 @@ class KuaRepository(
 
     // --- Marriage Schedule Mutations ---
 
+    suspend fun autoCompletePastSchedules(canPushToCloud: Boolean): Int {
+        val todayIso = todayIsoDate()
+        val now = System.currentTimeMillis()
+        val candidates = dao.getAllSchedulesOnce().filter { entity ->
+            entity.validationStatus != ValidationStatus.SELESAI.code &&
+                entity.validationStatus != ValidationStatus.DIBATALKAN.code &&
+                isWeddingDatePassed(entity.weddingDate, todayIso)
+        }
+        if (candidates.isEmpty()) return 0
+
+        candidates.forEach { entity ->
+            if (canPushToCloud) {
+                dao.markScheduleCompleted(entity.id, now)
+                try {
+                    firestoreSync?.pushScheduleVerification(
+                        scheduleId = entity.id,
+                        newStatus = ValidationStatus.SELESAI,
+                        documentsComplete = entity.documentsComplete,
+                        checklistCodes = entity.documentChecklistCodes,
+                        verificationNote = entity.verificationNote,
+                        verifiedByName = entity.verifiedByName
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Local Room state is already updated; cloud push will retry on next sync.
+                }
+            } else {
+                dao.markScheduleCompletedLocalOnly(entity.id)
+            }
+        }
+        return candidates.size
+    }
+
     suspend fun saveSchedule(
         draft: ScheduleDraft,
         village: Village,
@@ -1012,12 +1051,36 @@ class KuaRepository(
         val regNum = draft.registrationNumber.trim()
         val groom = draft.groomName.trim()
         val groomNik = draft.groomNik.trim()
+        val groomBin = draft.groomBin.trim().take(100)
+        val groomAddress = draft.groomAddress.trim().take(250)
         val bride = draft.brideName.trim()
         val brideNik = draft.brideNik.trim()
+        val brideBinti = draft.brideBinti.trim().take(100)
+        val brideAddress = draft.brideAddress.trim().take(250)
+        val catinWhatsapp = draft.catinWhatsapp.trim().take(30)
         val weddingDate = draft.weddingDate.trim()
         val weddingTime = draft.weddingTime.trim()
         val address = draft.locationAddress.trim()
-        val penghulu = draft.penghuluName.trim()
+        val rawPenghuluId = draft.penghuluAccountId.trim()
+        val rawPenghuluName = draft.penghuluName.trim()
+        val cleanWaliHakimId = draft.waliHakimAccountId.trim()
+        val cleanWaliName = draft.waliName.trim().take(120)
+        val effectivePenghuluId = if (draft.waliStatus == WaliStatus.WALI_HAKIM &&
+            rawPenghuluId.isBlank() &&
+            rawPenghuluName.isBlank()
+        ) {
+            cleanWaliHakimId
+        } else {
+            rawPenghuluId
+        }
+        val penghulu = if (draft.waliStatus == WaliStatus.WALI_HAKIM &&
+            rawPenghuluId.isBlank() &&
+            rawPenghuluName.isBlank()
+        ) {
+            cleanWaliName.take(100)
+        } else {
+            rawPenghuluName
+        }
         val note = draft.verificationNote.trim()
 
         if (regNum.length !in 3..40) {
@@ -1052,8 +1115,9 @@ class KuaRepository(
             val now = System.currentTimeMillis()
             val id = draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
             val existing = if (!draft.id.isNullOrBlank()) dao.getScheduleById(id) else null
-            val verifier = if (draft.validationStatus == ValidationStatus.TERVERIFIKASI ||
-                draft.validationStatus == ValidationStatus.SELESAI
+            val effectiveStatus = resolveEffectiveValidationStatus(draft.validationStatus, weddingDate)
+            val verifier = if (effectiveStatus == ValidationStatus.TERVERIFIKASI ||
+                effectiveStatus == ValidationStatus.SELESAI
             ) {
                 verifiedByName.take(100)
             } else {
@@ -1068,8 +1132,13 @@ class KuaRepository(
                 registrationNumber = regNum,
                 groomName = groom,
                 groomNik = groomNik,
+                groomBin = groomBin,
+                groomAddress = groomAddress,
                 brideName = bride,
                 brideNik = brideNik,
+                brideBinti = brideBinti,
+                brideAddress = brideAddress,
+                catinWhatsapp = catinWhatsapp,
                 villageId = village.code,
                 villageName = village.name,
                 modinAccountId = draft.modinAccountId.trim(),
@@ -1078,17 +1147,17 @@ class KuaRepository(
                 weddingTime = weddingTime,
                 locationType = draft.locationType.code,
                 locationAddress = address,
-                penghuluAccountId = draft.penghuluAccountId.trim(),
+                penghuluAccountId = effectivePenghuluId,
                 penghuluName = penghulu,
                 waliStatus = draft.waliStatus.code,
                 waliRelationship = draft.waliRelationship.trim().take(120),
-                waliName = draft.waliName.trim().take(120),
+                waliName = cleanWaliName,
                 waliBin = draft.waliBin.trim().take(100),
                 waliNik = draft.waliNik.trim().take(20),
                 waliAddress = draft.waliAddress.trim().take(250),
-                waliHakimAccountId = draft.waliHakimAccountId.trim(),
+                waliHakimAccountId = cleanWaliHakimId,
                 waliHakimReason = draft.waliHakimReason.trim().take(250),
-                validationStatus = draft.validationStatus.code,
+                validationStatus = effectiveStatus.code,
                 documentsComplete = docsComplete,
                 documentChecklistCodes = checklistCodes,
                 verificationNote = note,
@@ -1119,19 +1188,23 @@ class KuaRepository(
         documentsComplete: Boolean,
         verificationNote: String,
         verifiedByName: String
-    ): Result<Unit> {
+    ): Result<ValidationStatus> {
         val cleanNote = verificationNote.trim()
         if (cleanNote.length > 500) {
             return Result.failure(IllegalArgumentException("Catatan verifikasi maksimal 500 karakter."))
         }
         return try {
             require(scheduleId.isNotBlank()) { "ID jadwal tidak boleh kosong." }
+            val existing = dao.getScheduleById(scheduleId)
+            val effectiveStatus = existing?.let {
+                resolveEffectiveValidationStatus(newStatus, it.weddingDate)
+            } ?: newStatus
             val codes = checklist.serialize()
             val resolvedComplete = documentsComplete || checklist.isAllMandatoryComplete
             val now = System.currentTimeMillis()
             dao.updateVerification(
                 id = scheduleId,
-                status = newStatus.code,
+                status = effectiveStatus.code,
                 docsComplete = resolvedComplete,
                 checklistCodes = codes,
                 note = cleanNote,
@@ -1141,14 +1214,14 @@ class KuaRepository(
             trackCloudResult(
                 firestoreSync?.pushScheduleVerification(
                     scheduleId = scheduleId,
-                    newStatus = newStatus,
+                    newStatus = effectiveStatus,
                     documentsComplete = resolvedComplete,
                     checklistCodes = codes,
                     verificationNote = cleanNote,
                     verifiedByName = verifiedByName
                 )
             )
-            Result.success(Unit)
+            Result.success(effectiveStatus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1236,8 +1309,13 @@ class KuaRepository(
         registrationNumber = registrationNumber,
         groomName = groomName,
         groomNik = groomNik,
+        groomBin = groomBin,
+        groomAddress = groomAddress,
         brideName = brideName,
         brideNik = brideNik,
+        brideBinti = brideBinti,
+        brideAddress = brideAddress,
+        catinWhatsapp = catinWhatsapp,
         villageId = villageId,
         villageName = villageName,
         modinAccountId = modinAccountId,
@@ -1270,8 +1348,13 @@ class KuaRepository(
         registrationNumber = registrationNumber,
         groomName = groomName,
         groomNik = groomNik,
+        groomBin = groomBin,
+        groomAddress = groomAddress,
         brideName = brideName,
         brideNik = brideNik,
+        brideBinti = brideBinti,
+        brideAddress = brideAddress,
+        catinWhatsapp = catinWhatsapp,
         villageId = villageId,
         villageName = villageName,
         modinAccountId = modinAccountId,

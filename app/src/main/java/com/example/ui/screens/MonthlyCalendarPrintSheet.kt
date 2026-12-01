@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
@@ -79,6 +80,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.MarriageSchedule
 import com.example.data.StaffAccount
 import com.example.util.CalendarEntryDisplayMode
+import com.example.util.ExportImageFormat
+import com.example.util.ImageExportHelper
+import com.example.util.ImageSaveResult
 import com.example.util.MonthlyCalendarA4LandscapePdfGenerator
 import com.example.util.MonthlyCalendarPrintConfig
 import com.example.util.MonthlyReportPdfGenerator
@@ -186,6 +190,118 @@ fun MonthlyCalendarPrintSheet(
         }
     }
 
+    var pendingExportImageFormat by remember { mutableStateOf(ExportImageFormat.JPG) }
+
+    val createJpgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/jpeg")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isProcessing = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = MonthlyCalendarA4LandscapePdfGenerator.renderHighResBitmap(
+                        config = printConfig,
+                        allSchedules = schedules,
+                        penghuluAccounts = penghuluAccounts
+                    )
+                    try {
+                        ImageExportHelper.writeImageToUri(context, uri, bmp, ExportImageFormat.JPG).getOrThrow()
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+            isProcessing = false
+            result.fold(
+                onSuccess = {
+                    onPostMessage("Gambar JPG Jadwal Bulanan ${MonthlyReportPdfGenerator.monthName(selectedMonth)} $selectedYear berhasil disimpan.")
+                },
+                onFailure = { err ->
+                    onPostMessage("Gagal menyimpan JPG: ${err.localizedMessage ?: "terjadi kesalahan"}")
+                }
+            )
+        }
+    }
+
+    val createPngLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isProcessing = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = MonthlyCalendarA4LandscapePdfGenerator.renderHighResBitmap(
+                        config = printConfig,
+                        allSchedules = schedules,
+                        penghuluAccounts = penghuluAccounts
+                    )
+                    try {
+                        ImageExportHelper.writeImageToUri(context, uri, bmp, ExportImageFormat.PNG).getOrThrow()
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+            isProcessing = false
+            result.fold(
+                onSuccess = {
+                    onPostMessage("Gambar PNG Jadwal Bulanan ${MonthlyReportPdfGenerator.monthName(selectedMonth)} $selectedYear berhasil disimpan.")
+                },
+                onFailure = { err ->
+                    onPostMessage("Gagal menyimpan PNG: ${err.localizedMessage ?: "terjadi kesalahan"}")
+                }
+            )
+        }
+    }
+
+    fun downloadCalendarImage(format: ExportImageFormat) {
+        pendingExportImageFormat = format
+        scope.launch {
+            isProcessing = true
+            val fileName = MonthlyCalendarA4LandscapePdfGenerator.suggestedImageFileName(printConfig, format)
+            val saveResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = MonthlyCalendarA4LandscapePdfGenerator.renderHighResBitmap(
+                        config = printConfig,
+                        allSchedules = schedules,
+                        penghuluAccounts = penghuluAccounts
+                    )
+                    try {
+                        ImageExportHelper.saveImageToGallery(
+                            context = context,
+                            bitmap = bmp,
+                            fileName = fileName,
+                            format = format,
+                            subFolder = "KUA Donorojo"
+                        )
+                    } finally {
+                        bmp.recycle()
+                    }
+                }.getOrElse { err ->
+                    ImageSaveResult.Failure(err.localizedMessage ?: "Gagal membuat gambar ${format.label}.")
+                }
+            }
+            isProcessing = false
+            when (saveResult) {
+                is ImageSaveResult.SavedToGallery -> {
+                    onPostMessage("Jadwal Bulanan ${format.label} tersimpan di Galeri (${saveResult.folderLabel}): ${saveResult.fileName}")
+                }
+                is ImageSaveResult.RequiresDocumentPicker -> {
+                    if (format == ExportImageFormat.JPG) {
+                        createJpgLauncher.launch(fileName)
+                    } else {
+                        createPngLauncher.launch(fileName)
+                    }
+                }
+                is ImageSaveResult.Failure -> {
+                    onPostMessage(saveResult.message)
+                }
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -227,7 +343,7 @@ fun MonthlyCalendarPrintSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Format papan jadwal 6 kolom KUA Donorojo siap unduh & cetak landscape.",
+                        text = "Format papan jadwal 6 kolom KUA Donorojo siap unduh PDF, JPG/PNG & cetak landscape.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -551,6 +667,42 @@ fun MonthlyCalendarPrintSheet(
                 }
             }
 
+            // High-Res Image Downloads (JPG & PNG ready for Gallery/WhatsApp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { downloadCalendarImage(ExportImageFormat.JPG) },
+                    enabled = !isProcessing,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("calendar_print_download_jpg_button")
+                ) {
+                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Download JPG", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = { downloadCalendarImage(ExportImageFormat.PNG) },
+                    enabled = !isProcessing,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("calendar_print_download_png_button")
+                ) {
+                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Download PNG", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -595,7 +747,7 @@ fun MonthlyCalendarPrintSheet(
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Simpan ke Folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Simpan PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
