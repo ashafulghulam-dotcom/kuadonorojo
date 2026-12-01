@@ -30,10 +30,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ZoomIn
@@ -87,6 +89,12 @@ import com.example.util.SmartReminderManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+
+private enum class KehendakNikahTabMode {
+    SINGLE_COUPLE,
+    MONTHLY_BATCH
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,6 +145,19 @@ fun KehendakNikahSheet(
     val selectedSchedule = remember(selectedScheduleId, sortedSchedules, filteredSchedules) {
         sortedSchedules.firstOrNull { it.id == selectedScheduleId }
             ?: filteredSchedules.firstOrNull()
+    }
+
+    var activeTab by remember { mutableStateOf(KehendakNikahTabMode.SINGLE_COUPLE) }
+    val initialMonthYear = remember(selectedSchedule) {
+        val parts = selectedSchedule?.weddingDate?.split("-")
+        val yr = parts?.getOrNull(0)?.toIntOrNull()
+        val mo = parts?.getOrNull(1)?.toIntOrNull()
+        if (yr != null && mo != null && mo in 1..12) {
+            mo to yr
+        } else {
+            val cal = Calendar.getInstance()
+            (cal.get(Calendar.MONTH) + 1) to cal.get(Calendar.YEAR)
+        }
     }
 
     var catinWaInput by remember(selectedSchedule?.id) {
@@ -304,7 +325,7 @@ fun KehendakNikahSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "PMA No. 30 Tahun 2024 Pasal 9 Ayat 2 • Poster resmi KUA Donorojo siap kirim ke WA Catin.",
+                        text = "PMA No. 30 Tahun 2024 Pasal 9 Ayat 2 • Poster satuan WA Catin & download 1 bulan langsung.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -326,6 +347,99 @@ fun KehendakNikahSheet(
                     )
                 }
             } else {
+                // Mode Switcher: Per Catin vs Download 1 Bulan
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val singleSelected = activeTab == KehendakNikahTabMode.SINGLE_COUPLE
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (singleSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable { activeTab = KehendakNikahTabMode.SINGLE_COUPLE }
+                                .testTag("kehendak_tab_single")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = if (singleSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Per Catin (WA)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (singleSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        val monthlySelected = activeTab == KehendakNikahTabMode.MONTHLY_BATCH
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (monthlySelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable { activeTab = KehendakNikahTabMode.MONTHLY_BATCH }
+                                .testTag("kehendak_tab_monthly")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = if (monthlySelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Download 1 Bulan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (monthlySelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (activeTab == KehendakNikahTabMode.MONTHLY_BATCH) {
+                    KehendakNikahMonthlyTab(
+                        schedules = schedules,
+                        initialMonth = initialMonthYear.first,
+                        initialYear = initialMonthYear.second,
+                        onInspectCouple = { couple ->
+                            selectedScheduleId = couple.id
+                            activeTab = KehendakNikahTabMode.SINGLE_COUPLE
+                        },
+                        onPostMessage = onPostMessage
+                    )
+                } else {
                 // Search & Schedule Selector
                 OutlinedTextField(
                     value = searchQuery,
@@ -639,6 +753,7 @@ fun KehendakNikahSheet(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Download PNG", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                }
                 }
             }
 

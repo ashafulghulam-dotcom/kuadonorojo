@@ -808,7 +808,7 @@ fun AdminDashboardScreen(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Poster resmi PMA 30/2024 siap unduh JPG/PNG & kirim langsung ke WA Catin.",
+                                                text = "Poster resmi PMA 30/2024: kirim WA Catin, unduh satuan JPG/PNG, atau download 1 bulan langsung.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 2,

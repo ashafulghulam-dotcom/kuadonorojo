@@ -6,16 +6,39 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.os.Build
 import android.text.TextPaint
 import com.example.R
 import com.example.data.LocationType
 import com.example.data.MarriageSchedule
+import com.example.data.ValidationStatus
 import com.example.data.WaliStatus
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+sealed interface MonthlyGallerySaveResult {
+    data class Completed(
+        val savedCount: Int,
+        val failedCount: Int,
+        val folderLabel: String
+    ) : MonthlyGallerySaveResult
+
+    data object RequiresZipFallback : MonthlyGallerySaveResult
+    data class Failure(val message: String) : MonthlyGallerySaveResult
+}
 
 object KehendakNikahPosterGenerator {
+    val INDONESIAN_MONTHS: List<String> = listOf(
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    )
     // Official template native resolution: 1122 x 1402 px
     // Measured inner white box inside gold double border: left=121, top=813, right=999, bottom=1208
     // Normalized safe inset coordinates (leaving crisp breathing room inside the rounded gold frame)
@@ -52,6 +75,36 @@ object KehendakNikahPosterGenerator {
         val safeDate = schedule.weddingDate.replace(Regex("[^0-9-]"), "").take(10)
         return "Kehendak_Nikah_KUA_Donorojo_${safeCouple}_${safeDate}.${format.extension}"
     }
+
+    fun monthName(month: Int): String =
+        INDONESIAN_MONTHS.getOrElse((month - 1).coerceIn(0, 11)) { "Bulan" }
+
+    fun filterSchedulesForMonth(
+        schedules: List<MarriageSchedule>,
+        month: Int,
+        year: Int
+    ): List<MarriageSchedule> {
+        val prefix = String.format(Locale.US, "%04d-%02d-", year, month)
+        return schedules
+            .filter {
+                it.resolvedStatus() != ValidationStatus.DIBATALKAN &&
+                    it.weddingDate.startsWith(prefix)
+            }
+            .sortedWith(
+                compareBy<MarriageSchedule> { it.weddingDate }
+                    .thenBy { it.weddingTime }
+                    .thenBy { it.registrationNumber }
+            )
+    }
+
+    fun suggestedMonthlyPdfFileName(month: Int, year: Int): String =
+        "Kehendak_Nikah_KUA_Donorojo_${monthName(month)}_$year.pdf"
+
+    fun suggestedMonthlyZipFileName(month: Int, year: Int): String =
+        "Kehendak_Nikah_KUA_Donorojo_${monthName(month)}_$year.zip"
+
+    fun monthlyGallerySubFolder(month: Int, year: Int): String =
+        "KUA Donorojo/Kehendak Nikah ${monthName(month)} $year"
 
     fun formatFullIndonesianDate(isoDate: String): String {
         return try {
@@ -124,9 +177,8 @@ object KehendakNikahPosterGenerator {
         }
     }
 
-    fun renderPosterBitmap(
+    private fun decodeBaseTemplate(
         context: Context,
-        schedule: MarriageSchedule,
         targetWidthPx: Int? = null
     ): Bitmap {
         val options = BitmapFactory.Options().apply {
@@ -138,7 +190,7 @@ object KehendakNikahPosterGenerator {
             R.drawable.bg_pengumuman_kehendak_nikah,
             options
         )
-        val baseBitmap = if (decoded != null) {
+        return if (decoded != null) {
             if (targetWidthPx != null && targetWidthPx > 0 && targetWidthPx < decoded.width) {
                 val aspect = decoded.height.toFloat() / decoded.width.toFloat()
                 val targetHeight = (targetWidthPx * aspect).toInt().coerceAtLeast(1)
@@ -146,9 +198,7 @@ object KehendakNikahPosterGenerator {
                 if (scaled !== decoded) decoded.recycle()
                 scaled
             } else {
-                decoded.copy(Bitmap.Config.ARGB_8888, true).also {
-                    if (it !== decoded) decoded.recycle()
-                }
+                decoded
             }
         } else {
             val w = targetWidthPx ?: 1122
@@ -157,17 +207,192 @@ object KehendakNikahPosterGenerator {
                 eraseColor(Color.WHITE)
             }
         }
+    }
 
-        val mutableBitmap = if (baseBitmap.isMutable) {
-            baseBitmap
-        } else {
-            baseBitmap.copy(Bitmap.Config.ARGB_8888, true).also {
-                if (it !== baseBitmap) baseBitmap.recycle()
+    private fun renderPosterFromTemplate(
+        baseTemplate: Bitmap,
+        schedule: MarriageSchedule
+    ): Bitmap {
+        val mutableBitmap = baseTemplate.copy(Bitmap.Config.ARGB_8888, true)
+            ?: Bitmap.createBitmap(baseTemplate.width, baseTemplate.height, Bitmap.Config.ARGB_8888).also {
+                Canvas(it).drawBitmap(baseTemplate, 0f, 0f, null)
             }
-        }
-
         drawAnnouncementContent(Canvas(mutableBitmap), mutableBitmap.width, mutableBitmap.height, schedule)
         return mutableBitmap
+    }
+
+    fun renderPosterBitmap(
+        context: Context,
+        schedule: MarriageSchedule,
+        targetWidthPx: Int? = null
+    ): Bitmap {
+        val baseTemplate = decodeBaseTemplate(context, targetWidthPx)
+        return try {
+            renderPosterFromTemplate(baseTemplate, schedule)
+        } finally {
+            baseTemplate.recycle()
+        }
+    }
+
+    fun saveMonthlyPostersToGallery(
+        context: Context,
+        schedules: List<MarriageSchedule>,
+        month: Int,
+        year: Int,
+        format: ExportImageFormat = ExportImageFormat.JPG,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): MonthlyGallerySaveResult {
+        if (schedules.isEmpty()) {
+            return MonthlyGallerySaveResult.Failure(
+                "Tidak ada jadwal nikah aktif pada bulan ${monthName(month)} $year."
+            )
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return MonthlyGallerySaveResult.RequiresZipFallback
+        }
+        val subFolder = monthlyGallerySubFolder(month, year)
+        val baseTemplate = decodeBaseTemplate(context)
+        var saved = 0
+        var failed = 0
+        return try {
+            val total = schedules.size
+            schedules.forEachIndexed { idx, schedule ->
+                val indexPrefix = (idx + 1).toString().padStart(2, '0')
+                val fileName = "${indexPrefix}_${suggestedFileName(schedule, format)}"
+                val poster = renderPosterFromTemplate(baseTemplate, schedule)
+                try {
+                    when (
+                        ImageExportHelper.saveImageToGallery(
+                            context = context,
+                            bitmap = poster,
+                            fileName = fileName,
+                            format = format,
+                            subFolder = subFolder
+                        )
+                    ) {
+                        is ImageSaveResult.SavedToGallery -> saved++
+                        else -> failed++
+                    }
+                } finally {
+                    poster.recycle()
+                }
+                onProgress(idx + 1, total)
+            }
+            if (saved == 0) {
+                MonthlyGallerySaveResult.Failure("Gagal menyimpan poster ke Galeri.")
+            } else {
+                MonthlyGallerySaveResult.Completed(
+                    savedCount = saved,
+                    failedCount = failed,
+                    folderLabel = "Pictures/$subFolder"
+                )
+            }
+        } catch (e: Exception) {
+            MonthlyGallerySaveResult.Failure(e.localizedMessage ?: "Gagal menyimpan poster bulanan.")
+        } finally {
+            baseTemplate.recycle()
+        }
+    }
+
+    fun writeMonthlyZipToStream(
+        context: Context,
+        schedules: List<MarriageSchedule>,
+        format: ExportImageFormat = ExportImageFormat.JPG,
+        outputStream: OutputStream,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ) {
+        require(schedules.isNotEmpty()) { "Tidak ada jadwal nikah aktif untuk diekspor." }
+        val baseTemplate = decodeBaseTemplate(context)
+        try {
+            val total = schedules.size
+            ZipOutputStream(outputStream).use { zip ->
+                schedules.forEachIndexed { idx, schedule ->
+                    val indexPrefix = (idx + 1).toString().padStart(2, '0')
+                    val entryName = "${indexPrefix}_${suggestedFileName(schedule, format)}"
+                    val poster = renderPosterFromTemplate(baseTemplate, schedule)
+                    val bytes = try {
+                        ImageExportHelper.bitmapToBytes(poster, format)
+                    } finally {
+                        poster.recycle()
+                    }
+                    zip.putNextEntry(ZipEntry(entryName))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                    onProgress(idx + 1, total)
+                }
+                zip.finish()
+            }
+        } finally {
+            baseTemplate.recycle()
+        }
+    }
+
+    fun writeMonthlyPdfToStream(
+        context: Context,
+        schedules: List<MarriageSchedule>,
+        month: Int,
+        year: Int,
+        outputStream: OutputStream,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ) {
+        require(schedules.isNotEmpty()) { "Tidak ada jadwal nikah aktif untuk diekspor." }
+        val pageWidth = 595
+        val pageHeight = 842
+        val marginX = 24f
+        val footerSpace = 26f
+        val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_MUTED
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+        val monthLabel = "${monthName(month)} $year"
+        val baseTemplate = decodeBaseTemplate(context)
+        val pdfDocument = PdfDocument()
+        try {
+            val total = schedules.size
+            schedules.forEachIndexed { idx, schedule ->
+                val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, idx + 1).create()
+                val page = pdfDocument.startPage(pageInfo)
+                val canvas = page.canvas
+                canvas.drawColor(Color.WHITE)
+
+                val poster = renderPosterFromTemplate(baseTemplate, schedule)
+                try {
+                    val availW = pageWidth - marginX * 2f
+                    val availH = pageHeight - marginX * 2f - footerSpace
+                    val aspect = poster.height.toFloat() / poster.width.toFloat()
+                    var dstW = availW
+                    var dstH = dstW * aspect
+                    if (dstH > availH) {
+                        dstH = availH
+                        dstW = dstH / aspect
+                    }
+                    val left = (pageWidth - dstW) / 2f
+                    val top = marginX + (availH - dstH) / 2f
+                    val srcRect = Rect(0, 0, poster.width, poster.height)
+                    val dstRect = RectF(left, top, left + dstW, top + dstH)
+                    canvas.drawBitmap(poster, srcRect, dstRect, drawPaint)
+                } finally {
+                    poster.recycle()
+                }
+
+                canvas.drawText(
+                    "KUA Donorojo Kab. Jepara • Pengumuman Kehendak Nikah $monthLabel • Halaman ${idx + 1} dari $total",
+                    pageWidth / 2f,
+                    pageHeight - 16f,
+                    footerPaint
+                )
+                pdfDocument.finishPage(page)
+                onProgress(idx + 1, total)
+            }
+            pdfDocument.writeTo(outputStream)
+            outputStream.flush()
+        } finally {
+            pdfDocument.close()
+            baseTemplate.recycle()
+        }
     }
 
     private fun drawAnnouncementContent(
