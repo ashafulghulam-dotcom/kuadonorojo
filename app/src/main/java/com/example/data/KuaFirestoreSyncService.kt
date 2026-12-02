@@ -7,6 +7,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -205,11 +206,21 @@ class KuaFirestoreSyncService(
         return observeScheduleQuery(query, "$COL_SCHEDULES?allowedMemberEmails=$email")
     }
 
+    private suspend fun Query.getServerFirstDocuments(): List<DocumentSnapshot> {
+        return try {
+            get(Source.SERVER).await().documents
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            get(Source.DEFAULT).await().documents
+        }
+    }
+
     private fun observeScheduleQuery(query: Query, path: String): Flow<RemoteScheduleBatch> =
         query.snapshots()
             .map { snapshot ->
                 RemoteScheduleBatch(
-                    schedules = snapshot.documents.mapNotNull { parseSchedule(it) },
+                    schedules = snapshot.documents.mapNotNull { doc -> runCatching { parseSchedule(doc) }.getOrNull() },
                     isFromCache = snapshot.metadata.isFromCache
                 )
             }
@@ -234,13 +245,15 @@ class KuaFirestoreSyncService(
 
             fun ingestVillages(docs: List<DocumentSnapshot>) {
                 docs.forEach { doc ->
-                    val creator = doc.getString("createdByUid").orEmpty()
-                    if (creator == uid) hasOwnCloudData = true
-                    else if (creator.isNotBlank()) hasForeignWorkspaceData = true
-                    parseVillage(doc)?.let { v ->
-                        val existing = villageMap[v.code]
-                        if (existing == null || v.updatedAt >= existing.updatedAt) {
-                            villageMap[v.code] = v
+                    runCatching {
+                        val creator = readString(doc, "createdByUid")
+                        if (creator == uid) hasOwnCloudData = true
+                        else if (creator.isNotBlank()) hasForeignWorkspaceData = true
+                        parseVillage(doc)?.let { v ->
+                            val existing = villageMap[v.code]
+                            if (existing == null || v.updatedAt >= existing.updatedAt) {
+                                villageMap[v.code] = v
+                            }
                         }
                     }
                 }
@@ -248,12 +261,14 @@ class KuaFirestoreSyncService(
 
             fun ingestStaff(docs: List<DocumentSnapshot>) {
                 docs.mapNotNull { doc ->
-                    parseStaffRecord(doc)?.also { rec ->
-                        if (rec.ownerUid == uid) hasOwnCloudData = true
-                        else if (rec.ownerUid.isNotBlank()) hasForeignWorkspaceData = true
-                        remoteStaffDocIdByLocalId[rec.account.id] = rec.docId
-                        remoteStaffOwnerByLocalId[rec.account.id] = rec.ownerUid
-                    }
+                    runCatching {
+                        parseStaffRecord(doc)?.also { rec ->
+                            if (rec.ownerUid == uid) hasOwnCloudData = true
+                            else if (rec.ownerUid.isNotBlank()) hasForeignWorkspaceData = true
+                            remoteStaffDocIdByLocalId[rec.account.id] = rec.docId
+                            remoteStaffOwnerByLocalId[rec.account.id] = rec.ownerUid
+                        }
+                    }.getOrNull()
                 }.forEach { rec ->
                     val existing = staffMap[rec.account.id]
                     if (existing == null || rec.account.updatedAt >= existing.updatedAt) {
@@ -264,26 +279,30 @@ class KuaFirestoreSyncService(
 
             fun ingestSettings(docs: List<DocumentSnapshot>) {
                 docs.forEach { doc ->
-                    val owner = doc.getString("ownerUid").orEmpty()
-                    if (owner == uid) hasOwnCloudData = true
-                    else if (owner.isNotBlank()) hasForeignWorkspaceData = true
-                    val s = parseReminderSettings(doc)
-                    val current = latestSettings
-                    if (current == null || s.updatedAt >= current.updatedAt) {
-                        latestSettings = s
+                    runCatching {
+                        val owner = readString(doc, "ownerUid")
+                        if (owner == uid) hasOwnCloudData = true
+                        else if (owner.isNotBlank()) hasForeignWorkspaceData = true
+                        val s = parseReminderSettings(doc)
+                        val current = latestSettings
+                        if (current == null || s.updatedAt >= current.updatedAt) {
+                            latestSettings = s
+                        }
                     }
                 }
             }
 
             fun ingestSchedules(docs: List<DocumentSnapshot>) {
                 docs.forEach { doc ->
-                    val creator = doc.getString("createdByUid").orEmpty()
-                    if (creator == uid) hasOwnCloudData = true
-                    else if (creator.isNotBlank()) hasForeignWorkspaceData = true
-                    parseSchedule(doc)?.let { s ->
-                        val existing = scheduleMap[s.id]
-                        if (existing == null || s.updatedAt >= existing.updatedAt) {
-                            scheduleMap[s.id] = s
+                    runCatching {
+                        val creator = readString(doc, "createdByUid")
+                        if (creator == uid) hasOwnCloudData = true
+                        else if (creator.isNotBlank()) hasForeignWorkspaceData = true
+                        parseSchedule(doc)?.let { s ->
+                            val existing = scheduleMap[s.id]
+                            if (existing == null || s.updatedAt >= existing.updatedAt) {
+                                scheduleMap[s.id] = s
+                            }
                         }
                     }
                 }
@@ -293,10 +312,10 @@ class KuaFirestoreSyncService(
             var firstScheduleError: Throwable? = null
 
             if (isBootstrapAdmin) {
-                runCatching { db.collection(COL_VILLAGES).get().await().documents }.onSuccess(::ingestVillages)
-                runCatching { db.collection(COL_STAFF).get().await().documents }.onSuccess(::ingestStaff)
-                runCatching { db.collection(COL_SETTINGS).get().await().documents }.onSuccess(::ingestSettings)
-                runCatching { db.collection(COL_SCHEDULES).get().await().documents }
+                runCatching { db.collection(COL_VILLAGES).getServerFirstDocuments() }.onSuccess(::ingestVillages)
+                runCatching { db.collection(COL_STAFF).getServerFirstDocuments() }.onSuccess(::ingestStaff)
+                runCatching { db.collection(COL_SETTINGS).getServerFirstDocuments() }.onSuccess(::ingestSettings)
+                runCatching { db.collection(COL_SCHEDULES).getServerFirstDocuments() }
                     .onSuccess { docs ->
                         scheduleQuerySucceeded = true
                         ingestSchedules(docs)
@@ -305,14 +324,14 @@ class KuaFirestoreSyncService(
                         if (err is CancellationException) throw err
                         firstScheduleError = err
                         runCatching {
-                            db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid).get().await().documents
+                            db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid).getServerFirstDocuments()
                         }.onSuccess { docs ->
                             scheduleQuerySucceeded = true
                             ingestSchedules(docs)
                         }
                         if (!email.isNullOrBlank()) {
                             runCatching {
-                                db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email).get().await().documents
+                                db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email).getServerFirstDocuments()
                             }.onSuccess { docs ->
                                 scheduleQuerySucceeded = true
                                 ingestSchedules(docs)
@@ -321,16 +340,16 @@ class KuaFirestoreSyncService(
                     }
             } else {
                 runCatching {
-                    db.collection(COL_VILLAGES).whereEqualTo("createdByUid", uid).get().await().documents
+                    db.collection(COL_VILLAGES).whereEqualTo("createdByUid", uid).getServerFirstDocuments()
                 }.onSuccess(::ingestVillages)
                 runCatching {
-                    db.collection(COL_STAFF).whereEqualTo("ownerUid", uid).get().await().documents
+                    db.collection(COL_STAFF).whereEqualTo("ownerUid", uid).getServerFirstDocuments()
                 }.onSuccess(::ingestStaff)
                 runCatching {
-                    db.collection(COL_SETTINGS).whereEqualTo("ownerUid", uid).get().await().documents
+                    db.collection(COL_SETTINGS).whereEqualTo("ownerUid", uid).getServerFirstDocuments()
                 }.onSuccess(::ingestSettings)
                 runCatching {
-                    db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid).get().await().documents
+                    db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid).getServerFirstDocuments()
                 }.onSuccess { docs ->
                     scheduleQuerySucceeded = true
                     ingestSchedules(docs)
@@ -341,19 +360,19 @@ class KuaFirestoreSyncService(
 
                 if (!email.isNullOrBlank()) {
                     runCatching {
-                        db.collection(COL_VILLAGES).whereArrayContains("allowedReaderEmails", email).get().await().documents
+                        db.collection(COL_VILLAGES).whereArrayContains("allowedReaderEmails", email).getServerFirstDocuments()
                     }.onSuccess(::ingestVillages)
                     runCatching {
-                        db.collection(COL_STAFF).whereEqualTo("googleEmail", email).get().await().documents
+                        db.collection(COL_STAFF).whereEqualTo("googleEmail", email).getServerFirstDocuments()
                     }.onSuccess(::ingestStaff)
                     runCatching {
-                        db.collection(COL_STAFF).whereArrayContains("allowedReaderEmails", email).get().await().documents
+                        db.collection(COL_STAFF).whereArrayContains("allowedReaderEmails", email).getServerFirstDocuments()
                     }.onSuccess(::ingestStaff)
                     runCatching {
-                        db.collection(COL_SETTINGS).whereArrayContains("allowedReaderEmails", email).get().await().documents
+                        db.collection(COL_SETTINGS).whereArrayContains("allowedReaderEmails", email).getServerFirstDocuments()
                     }.onSuccess(::ingestSettings)
                     runCatching {
-                        db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email).get().await().documents
+                        db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email).getServerFirstDocuments()
                     }.onSuccess { docs ->
                         scheduleQuerySucceeded = true
                         ingestSchedules(docs)
@@ -634,13 +653,16 @@ class KuaFirestoreSyncService(
         val uid = currentUid() ?: return Result.failure(IllegalStateException("Belum login Google."))
         val docId = scheduleDocId(schedule.id)
         val path = "$COL_SCHEDULES/$docId"
-        val parentVillageDocId = villageDocId(uid, schedule.villageId)
+        val cleanVillageCode = sanitizeDocId(
+            schedule.villageId.trim().lowercase(Locale.ROOT).ifBlank { "donorojo" }
+        ).take(64)
+        val parentVillageDocId = villageDocId(uid, cleanVillageCode)
 
         // Ensure parent village document exists in Firestore so rules exists()/get() check passes.
-        val resolvedVillageForParent = village ?: Village(
-            id = schedule.villageId,
-            code = schedule.villageId.trim().lowercase(Locale.ROOT).ifBlank { "donorojo" },
-            name = schedule.villageName.trim().ifBlank { "Desa ${schedule.villageId}" },
+        val resolvedVillageForParent = village?.copy(code = cleanVillageCode) ?: Village(
+            id = cleanVillageCode,
+            code = cleanVillageCode,
+            name = schedule.villageName.trim().ifBlank { "Desa $cleanVillageCode" },
             modinName = schedule.modinName.trim(),
             modinPhone = ""
         )
@@ -655,29 +677,64 @@ class KuaFirestoreSyncService(
         }
 
         val memberEmails = collectScheduleMemberEmails(schedule, allStaff)
-        val cleanChecklistCodes = schedule.resolvedChecklist().serialize().take(120)
+        val cleanChecklistCodes = schedule.resolvedChecklist()
+            .serialize()
+            .replace(Regex("[^A-Z0-9_,]"), "")
+            .take(120)
 
         return try {
             val docRef = db.collection(COL_SCHEDULES).document(docId)
             val snapshot = docRef.get().await()
             val exists = snapshot.exists()
-            val existingCreatorUid = snapshot.getString("createdByUid").orEmpty()
+            val existingCreatorUid = readString(snapshot, "createdByUid")
             val isBootstrapAdmin = currentVerifiedEmailLower() == BOOTSTRAP_ADMIN_EMAIL
             if (exists && existingCreatorUid.isNotBlank() && existingCreatorUid != uid && !isBootstrapAdmin) {
                 return Result.success(Unit)
             }
-            val resolvedVillageDocId = snapshot.getString("villageDocId")
-                ?.takeIf { it.isNotBlank() }
-                ?: parentVillageDocId
+            val existingVillageDocId = readString(snapshot, "villageDocId").trim()
+            val existingVillageDocValid = existingVillageDocId.isNotBlank() && try {
+                db.collection(COL_VILLAGES).document(existingVillageDocId).get().await().exists()
+            } catch (_: Exception) {
+                false
+            }
+            val resolvedVillageDocId = if (existingVillageDocValid) existingVillageDocId else parentVillageDocId
+
+            val safeRegNum = schedule.registrationNumber.trim()
+                .ifBlank { docId.take(12) }
+                .let { if (it.length < 3) it.padEnd(3, '0') else it }
+                .take(40)
+            val safeGroomName = schedule.groomName.trim()
+                .ifBlank { "Calon Suami" }
+                .let { if (it.length < 2) "$it." else it }
+                .take(100)
+            val safeBrideName = schedule.brideName.trim()
+                .ifBlank { "Calon Istri" }
+                .let { if (it.length < 2) "$it." else it }
+                .take(100)
+            val safeVillageName = schedule.villageName.trim()
+                .ifBlank { resolvedVillageForParent.name }
+                .let { if (it.length < 2) "Desa Donorojo" else it }
+                .take(80)
+            val safeWeddingDate = schedule.weddingDate.trim()
+                .takeIf { Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(it) }
+                ?: todayIsoDate()
+            val safeWeddingTime = schedule.weddingTime.trim()
+                .takeIf { Regex("^[0-9]{2}:[0-9]{2}$").matches(it) }
+                ?: "09:00"
+            val safeLocationAddress = schedule.locationAddress.trim()
+                .ifBlank { "KUA Donorojo" }
+                .let { if (it.length < 2) "KUA Donorojo" else it }
+                .take(250)
+
             val commonFields = mapOf<String, Any?>(
-                "registrationNumber" to schedule.registrationNumber.trim().take(40),
-                "groomName" to schedule.groomName.trim().take(100),
+                "registrationNumber" to safeRegNum,
+                "groomName" to safeGroomName,
                 "groomNik" to schedule.groomNik.trim().take(20),
                 "groomBin" to schedule.groomBin.trim().take(100),
                 "groomAddress" to schedule.groomAddress.trim().take(250),
                 "groomFatherAddress" to schedule.groomFatherAddress.trim().take(250),
                 "groomWhatsapp" to schedule.groomWhatsapp.trim().take(30),
-                "brideName" to schedule.brideName.trim().take(100),
+                "brideName" to safeBrideName,
                 "brideNik" to schedule.brideNik.trim().take(20),
                 "brideBinti" to schedule.brideBinti.trim().take(100),
                 "brideAddress" to schedule.brideAddress.trim().take(250),
@@ -685,14 +742,14 @@ class KuaFirestoreSyncService(
                 "brideWhatsapp" to schedule.brideWhatsapp.trim().take(30),
                 "catinWhatsapp" to schedule.catinWhatsapp.trim().take(30),
                 "villageDocId" to resolvedVillageDocId,
-                "villageId" to schedule.villageId.trim().take(64),
-                "villageName" to schedule.villageName.trim().take(80),
+                "villageId" to cleanVillageCode,
+                "villageName" to safeVillageName,
                 "modinAccountId" to schedule.modinAccountId.trim().take(80),
                 "modinName" to schedule.modinName.trim().take(100),
-                "weddingDate" to schedule.weddingDate.trim().take(10),
-                "weddingTime" to schedule.weddingTime.trim().take(5),
+                "weddingDate" to safeWeddingDate,
+                "weddingTime" to safeWeddingTime,
                 "locationType" to schedule.resolvedLocationType().code,
-                "locationAddress" to schedule.locationAddress.trim().take(250),
+                "locationAddress" to safeLocationAddress,
                 "penghuluAccountId" to schedule.penghuluAccountId.trim().take(80),
                 "penghuluName" to schedule.penghuluName.trim().take(100),
                 "waliStatus" to schedule.resolvedWaliStatus().code,
@@ -822,15 +879,27 @@ class KuaFirestoreSyncService(
         if (settingsResult.isFailure && failure == null) failure = settingsResult.exceptionOrNull()
 
         var pushedSchedules = 0
+        var failedSchedules = 0
+        var firstScheduleError: Throwable? = null
         schedules.forEach { schedule ->
             val r = pushSchedule(schedule, villagesByCode[schedule.villageId], staffAccounts)
-            if (r.isSuccess) pushedSchedules++ else if (failure == null) failure = r.exceptionOrNull()
+            if (r.isSuccess) {
+                pushedSchedules++
+            } else {
+                failedSchedules++
+                if (firstScheduleError == null) firstScheduleError = r.exceptionOrNull()
+                if (failure == null) failure = r.exceptionOrNull()
+            }
         }
 
-        return if (failure != null && pushedSchedules == 0 && schedules.isNotEmpty()) {
-            Result.failure(failure!!)
-        } else {
-            Result.success(pushedSchedules)
+        return when {
+            failedSchedules > 0 -> Result.failure(
+                IllegalStateException(
+                    "$pushedSchedules dari ${schedules.size} jadwal tersinkron ($failedSchedules gagal dikirim ke Cloud: ${firstScheduleError?.localizedMessage ?: "cek koneksi/izin"})."
+                )
+            )
+            failure != null && pushedSchedules == 0 && schedules.isNotEmpty() -> Result.failure(failure!!)
+            else -> Result.success(pushedSchedules)
         }
     }
 
@@ -875,45 +944,72 @@ class KuaFirestoreSyncService(
         return matched.take(MAX_TEAM_EMAILS)
     }
 
+    private fun readString(doc: DocumentSnapshot, field: String): String {
+        val raw = runCatching { doc.get(field) }.getOrNull() ?: return ""
+        return when (raw) {
+            is String -> raw
+            is Number, is Boolean -> raw.toString()
+            else -> ""
+        }
+    }
+
+    private fun readBoolean(doc: DocumentSnapshot, field: String, default: Boolean): Boolean {
+        val raw = runCatching { doc.get(field) }.getOrNull() ?: return default
+        return when (raw) {
+            is Boolean -> raw
+            is String -> raw.equals("true", ignoreCase = true) || raw == "1"
+            is Number -> raw.toInt() != 0
+            else -> default
+        }
+    }
+
     private fun readTimestampMillis(doc: DocumentSnapshot, field: String): Long {
-        val ts = doc.getTimestamp(field, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-        return ts?.toDate()?.time ?: System.currentTimeMillis()
+        val ts = runCatching {
+            doc.getTimestamp(field, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrNull()
+        if (ts != null) return ts.toDate().time
+        val raw = runCatching { doc.get(field) }.getOrNull()
+        return when (raw) {
+            is Number -> raw.toLong()
+            is java.util.Date -> raw.time
+            else -> System.currentTimeMillis()
+        }
     }
 
     private fun parseVillage(doc: DocumentSnapshot): Village? {
-        val code = doc.getString("code")?.trim().orEmpty()
-        val name = doc.getString("name")?.trim().orEmpty()
+        val code = readString(doc, "code").trim()
+        val name = readString(doc, "name").trim()
         if (code.isBlank() || name.isBlank()) return null
         return Village(
             id = code,
             name = name,
             code = code,
-            modinName = doc.getString("modinName").orEmpty(),
-            modinPhone = doc.getString("modinPhone").orEmpty(),
+            modinName = readString(doc, "modinName"),
+            modinPhone = readString(doc, "modinPhone"),
             updatedAt = readTimestampMillis(doc, "updatedAt")
         )
     }
 
     private fun parseStaffRecord(doc: DocumentSnapshot): RemoteStaffRecord? {
-        val localId = doc.getString("localId")?.trim().orEmpty()
-        val username = doc.getString("username")?.trim().orEmpty()
-        val passwordHash = doc.getString("passwordHash").orEmpty()
-        val passwordSalt = doc.getString("passwordSalt").orEmpty()
+        val localId = readString(doc, "localId").trim()
+        val username = readString(doc, "username").trim()
+        val passwordHash = readString(doc, "passwordHash")
+        val passwordSalt = readString(doc, "passwordSalt")
         if (localId.isBlank() || username.isBlank() || passwordHash.length != 64) return null
-        val ownerUid = doc.getString("ownerUid").orEmpty()
+        val ownerUid = readString(doc, "ownerUid")
         val account = StaffAccount(
             id = localId,
             username = username,
             passwordHash = passwordHash,
             passwordSalt = passwordSalt,
-            role = doc.getString("role") ?: UserRole.MODIN.code,
-            villageId = doc.getString("villageId").orEmpty(),
-            villageName = doc.getString("villageName").orEmpty(),
-            officerName = doc.getString("officerName").orEmpty(),
-            whatsappNumber = doc.getString("whatsappNumber").orEmpty(),
-            googleEmail = doc.getString("googleEmail").orEmpty(),
-            active = doc.getBoolean("active") ?: true,
-            isWaliHakim = doc.getBoolean("waliHakimAuthorized") ?: false,
+            role = readString(doc, "role").ifBlank { UserRole.MODIN.code },
+            villageId = readString(doc, "villageId"),
+            villageName = readString(doc, "villageName"),
+            officerName = readString(doc, "officerName"),
+            whatsappNumber = readString(doc, "whatsappNumber"),
+            googleEmail = readString(doc, "googleEmail"),
+            active = readBoolean(doc, "active", true),
+            isWaliHakim = readBoolean(doc, "waliHakimAuthorized", false),
             createdAt = readTimestampMillis(doc, "createdAt"),
             updatedAt = readTimestampMillis(doc, "updatedAt")
         )
@@ -923,79 +1019,77 @@ class KuaFirestoreSyncService(
     private fun parseReminderSettings(doc: DocumentSnapshot): ReminderSettings {
         return ReminderSettings(
             id = ReminderSettings.GLOBAL_DOC_ID,
-            autoPhoneNotifEnabled = doc.getBoolean("autoPhoneNotifEnabled") ?: true,
-            whatsappReminderEnabled = doc.getBoolean("whatsappReminderEnabled") ?: true,
-            remindOnWeddingDay = doc.getBoolean("remindOnWeddingDay") ?: true,
-            remindOneDayBefore = doc.getBoolean("remindOneDayBefore") ?: true,
-            remindThreeDaysBefore = doc.getBoolean("remindThreeDaysBefore") ?: false,
-            reminderTime = doc.getString("reminderTime")?.ifBlank { "07:00" } ?: "07:00",
-            adminWhatsappNumber = doc.getString("adminWhatsappNumber").orEmpty(),
-            adminWhatsappApp = doc.getString("adminWhatsappApp") ?: WhatsAppAppPreference.AUTO.code,
-            whatsappTemplate = doc.getString("whatsappTemplate")
-                ?.ifBlank { ReminderSettings.DEFAULT_WA_TEMPLATE }
-                ?: ReminderSettings.DEFAULT_WA_TEMPLATE,
-            whatsappPenghuluTemplate = doc.getString("whatsappPenghuluTemplate")
-                ?.ifBlank { ReminderSettings.DEFAULT_WA_PENGHULU_TEMPLATE }
-                ?: ReminderSettings.DEFAULT_WA_PENGHULU_TEMPLATE,
-            headOfKuaTitle = doc.getString("headOfKuaTitle")
-                ?.ifBlank { ReminderSettings.DEFAULT_HEAD_OF_KUA_TITLE }
-                ?: ReminderSettings.DEFAULT_HEAD_OF_KUA_TITLE,
-            headOfKuaName = doc.getString("headOfKuaName").orEmpty(),
-            headOfKuaNip = doc.getString("headOfKuaNip").orEmpty(),
-            defaultWaliHakimAccountId = doc.getString("defaultWaliHakimAccountId").orEmpty(),
-            defaultWaliHakimName = doc.getString("defaultWaliHakimName").orEmpty(),
-            updatedByName = doc.getString("updatedByName").orEmpty(),
+            autoPhoneNotifEnabled = readBoolean(doc, "autoPhoneNotifEnabled", true),
+            whatsappReminderEnabled = readBoolean(doc, "whatsappReminderEnabled", true),
+            remindOnWeddingDay = readBoolean(doc, "remindOnWeddingDay", true),
+            remindOneDayBefore = readBoolean(doc, "remindOneDayBefore", true),
+            remindThreeDaysBefore = readBoolean(doc, "remindThreeDaysBefore", false),
+            reminderTime = readString(doc, "reminderTime").ifBlank { "07:00" },
+            adminWhatsappNumber = readString(doc, "adminWhatsappNumber"),
+            adminWhatsappApp = readString(doc, "adminWhatsappApp").ifBlank { WhatsAppAppPreference.AUTO.code },
+            whatsappTemplate = readString(doc, "whatsappTemplate")
+                .ifBlank { ReminderSettings.DEFAULT_WA_TEMPLATE },
+            whatsappPenghuluTemplate = readString(doc, "whatsappPenghuluTemplate")
+                .ifBlank { ReminderSettings.DEFAULT_WA_PENGHULU_TEMPLATE },
+            headOfKuaTitle = readString(doc, "headOfKuaTitle")
+                .ifBlank { ReminderSettings.DEFAULT_HEAD_OF_KUA_TITLE },
+            headOfKuaName = readString(doc, "headOfKuaName"),
+            headOfKuaNip = readString(doc, "headOfKuaNip"),
+            defaultWaliHakimAccountId = readString(doc, "defaultWaliHakimAccountId"),
+            defaultWaliHakimName = readString(doc, "defaultWaliHakimName"),
+            updatedByName = readString(doc, "updatedByName"),
             updatedAt = readTimestampMillis(doc, "updatedAt")
         )
     }
 
     private fun parseSchedule(doc: DocumentSnapshot): MarriageSchedule? {
-        val groomName = doc.getString("groomName")?.trim().orEmpty()
-        val brideName = doc.getString("brideName")?.trim().orEmpty()
+        if (!doc.exists() || doc.data.isNullOrEmpty()) return null
+        val groomName = readString(doc, "groomName").trim()
+        val brideName = readString(doc, "brideName").trim()
         if (groomName.isBlank() && brideName.isBlank()) return null
-        val regNum = doc.getString("registrationNumber")?.trim()
-            ?.takeIf { it.isNotBlank() }
+        val regNum = readString(doc, "registrationNumber").trim()
+            .takeIf { it.isNotBlank() }
             ?: doc.id.take(20)
 
         return MarriageSchedule(
             id = doc.id,
             registrationNumber = regNum,
-            groomName = groomName,
-            groomNik = doc.getString("groomNik").orEmpty(),
-            groomBin = doc.getString("groomBin").orEmpty(),
-            groomAddress = doc.getString("groomAddress").orEmpty(),
-            groomFatherAddress = doc.getString("groomFatherAddress").orEmpty(),
-            groomWhatsapp = doc.getString("groomWhatsapp").orEmpty(),
-            brideName = brideName,
-            brideNik = doc.getString("brideNik").orEmpty(),
-            brideBinti = doc.getString("brideBinti").orEmpty(),
-            brideAddress = doc.getString("brideAddress").orEmpty(),
-            brideFatherAddress = doc.getString("brideFatherAddress").orEmpty(),
-            brideWhatsapp = doc.getString("brideWhatsapp").orEmpty(),
-            catinWhatsapp = doc.getString("catinWhatsapp").orEmpty(),
-            villageId = doc.getString("villageId").orEmpty(),
-            villageName = doc.getString("villageName").orEmpty(),
-            modinAccountId = doc.getString("modinAccountId").orEmpty(),
-            modinName = doc.getString("modinName").orEmpty(),
-            weddingDate = doc.getString("weddingDate").orEmpty(),
-            weddingTime = doc.getString("weddingTime").orEmpty(),
-            locationType = doc.getString("locationType") ?: LocationType.KUA.code,
-            locationAddress = doc.getString("locationAddress").orEmpty(),
-            penghuluAccountId = doc.getString("penghuluAccountId").orEmpty(),
-            penghuluName = doc.getString("penghuluName").orEmpty(),
-            waliStatus = doc.getString("waliStatus") ?: WaliStatus.WALI_NASAB.code,
-            waliRelationship = doc.getString("waliRelationship").orEmpty(),
-            waliName = doc.getString("waliName").orEmpty(),
-            waliBin = doc.getString("waliBin").orEmpty(),
-            waliNik = doc.getString("waliNik").orEmpty(),
-            waliAddress = doc.getString("waliAddress").orEmpty(),
-            waliHakimAccountId = doc.getString("waliHakimAccountId").orEmpty(),
-            waliHakimReason = doc.getString("waliHakimReason").orEmpty(),
-            validationStatus = doc.getString("validationStatus") ?: ValidationStatus.MENUNGGU.code,
-            documentsComplete = doc.getBoolean("documentsComplete") ?: false,
-            documentChecklistCodes = doc.getString("documentChecklistCodes").orEmpty(),
-            verificationNote = doc.getString("verificationNote").orEmpty(),
-            verifiedByName = doc.getString("verifiedByName").orEmpty(),
+            groomName = groomName.ifBlank { "-" },
+            groomNik = readString(doc, "groomNik"),
+            groomBin = readString(doc, "groomBin"),
+            groomAddress = readString(doc, "groomAddress"),
+            groomFatherAddress = readString(doc, "groomFatherAddress"),
+            groomWhatsapp = readString(doc, "groomWhatsapp"),
+            brideName = brideName.ifBlank { "-" },
+            brideNik = readString(doc, "brideNik"),
+            brideBinti = readString(doc, "brideBinti"),
+            brideAddress = readString(doc, "brideAddress"),
+            brideFatherAddress = readString(doc, "brideFatherAddress"),
+            brideWhatsapp = readString(doc, "brideWhatsapp"),
+            catinWhatsapp = readString(doc, "catinWhatsapp"),
+            villageId = readString(doc, "villageId"),
+            villageName = readString(doc, "villageName"),
+            modinAccountId = readString(doc, "modinAccountId"),
+            modinName = readString(doc, "modinName"),
+            weddingDate = readString(doc, "weddingDate"),
+            weddingTime = readString(doc, "weddingTime"),
+            locationType = readString(doc, "locationType").ifBlank { LocationType.KUA.code },
+            locationAddress = readString(doc, "locationAddress"),
+            penghuluAccountId = readString(doc, "penghuluAccountId"),
+            penghuluName = readString(doc, "penghuluName"),
+            waliStatus = readString(doc, "waliStatus").ifBlank { WaliStatus.WALI_NASAB.code },
+            waliRelationship = readString(doc, "waliRelationship"),
+            waliName = readString(doc, "waliName"),
+            waliBin = readString(doc, "waliBin"),
+            waliNik = readString(doc, "waliNik"),
+            waliAddress = readString(doc, "waliAddress"),
+            waliHakimAccountId = readString(doc, "waliHakimAccountId"),
+            waliHakimReason = readString(doc, "waliHakimReason"),
+            validationStatus = readString(doc, "validationStatus").ifBlank { ValidationStatus.MENUNGGU.code },
+            documentsComplete = readBoolean(doc, "documentsComplete", false),
+            documentChecklistCodes = readString(doc, "documentChecklistCodes"),
+            verificationNote = readString(doc, "verificationNote"),
+            verifiedByName = readString(doc, "verifiedByName"),
             createdAt = readTimestampMillis(doc, "createdAt"),
             updatedAt = readTimestampMillis(doc, "updatedAt")
         )
