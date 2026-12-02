@@ -304,7 +304,12 @@ class KuaRepository(
             mergeRemoteVillages(snapshot.villages)
             mergeRemoteStaffAccounts(snapshot.staffAccounts)
             mergeRemoteReminderSettings(snapshot.reminderSettings)
-            if (snapshot.hasForeignWorkspaceData && !snapshot.hasOwnCloudData && !snapshot.isBootstrapAdmin) {
+            if (snapshot.schedulesQueryVerified &&
+                snapshot.schedules.isNotEmpty() &&
+                snapshot.hasForeignWorkspaceData &&
+                !snapshot.hasOwnCloudData &&
+                !snapshot.isBootstrapAdmin
+            ) {
                 reconcileRemoteSchedules(snapshot.schedules)
             } else {
                 mergeRemoteSchedules(snapshot.schedules)

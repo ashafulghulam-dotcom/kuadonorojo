@@ -35,7 +35,8 @@ data class RemoteWorkspaceSnapshot(
     val schedules: List<MarriageSchedule>,
     val hasForeignWorkspaceData: Boolean = false,
     val hasOwnCloudData: Boolean = false,
-    val isBootstrapAdmin: Boolean = false
+    val isBootstrapAdmin: Boolean = false,
+    val schedulesQueryVerified: Boolean = false
 )
 
 class KuaFirestoreSyncService(
@@ -185,6 +186,14 @@ class KuaFirestoreSyncService(
                 throw error
             }
 
+    fun observeAllSchedulesForBootstrapAdmin(): Flow<RemoteScheduleBatch> {
+        if (currentVerifiedEmailLower() != BOOTSTRAP_ADMIN_EMAIL) {
+            return flowOf(RemoteScheduleBatch(emptyList(), isFromCache = true))
+        }
+        val query = db.collection(COL_SCHEDULES)
+        return observeScheduleQuery(query, "$COL_SCHEDULES?scope=bootstrap_admin")
+    }
+
     fun observeOwnedSchedules(uid: String): Flow<RemoteScheduleBatch> {
         val query = db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid)
         return observeScheduleQuery(query, "$COL_SCHEDULES?createdByUid=$uid")
@@ -280,11 +289,36 @@ class KuaFirestoreSyncService(
                 }
             }
 
+            var scheduleQuerySucceeded = false
+            var firstScheduleError: Throwable? = null
+
             if (isBootstrapAdmin) {
                 runCatching { db.collection(COL_VILLAGES).get().await().documents }.onSuccess(::ingestVillages)
                 runCatching { db.collection(COL_STAFF).get().await().documents }.onSuccess(::ingestStaff)
                 runCatching { db.collection(COL_SETTINGS).get().await().documents }.onSuccess(::ingestSettings)
-                runCatching { db.collection(COL_SCHEDULES).get().await().documents }.onSuccess(::ingestSchedules)
+                runCatching { db.collection(COL_SCHEDULES).get().await().documents }
+                    .onSuccess { docs ->
+                        scheduleQuerySucceeded = true
+                        ingestSchedules(docs)
+                    }
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        firstScheduleError = err
+                        runCatching {
+                            db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid).get().await().documents
+                        }.onSuccess { docs ->
+                            scheduleQuerySucceeded = true
+                            ingestSchedules(docs)
+                        }
+                        if (!email.isNullOrBlank()) {
+                            runCatching {
+                                db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email).get().await().documents
+                            }.onSuccess { docs ->
+                                scheduleQuerySucceeded = true
+                                ingestSchedules(docs)
+                            }
+                        }
+                    }
             } else {
                 runCatching {
                     db.collection(COL_VILLAGES).whereEqualTo("createdByUid", uid).get().await().documents
@@ -297,7 +331,13 @@ class KuaFirestoreSyncService(
                 }.onSuccess(::ingestSettings)
                 runCatching {
                     db.collection(COL_SCHEDULES).whereEqualTo("createdByUid", uid).get().await().documents
-                }.onSuccess(::ingestSchedules)
+                }.onSuccess { docs ->
+                    scheduleQuerySucceeded = true
+                    ingestSchedules(docs)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    if (firstScheduleError == null) firstScheduleError = err
+                }
 
                 if (!email.isNullOrBlank()) {
                     runCatching {
@@ -314,8 +354,20 @@ class KuaFirestoreSyncService(
                     }.onSuccess(::ingestSettings)
                     runCatching {
                         db.collection(COL_SCHEDULES).whereArrayContains("allowedMemberEmails", email).get().await().documents
-                    }.onSuccess(::ingestSchedules)
+                    }.onSuccess { docs ->
+                        scheduleQuerySucceeded = true
+                        ingestSchedules(docs)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        if (firstScheduleError == null) firstScheduleError = err
+                    }
                 }
+            }
+
+            if (!scheduleQuerySucceeded && firstScheduleError != null) {
+                val err = firstScheduleError as? Exception ?: IllegalStateException(firstScheduleError?.message)
+                handleFirestoreError(err, OperationType.LIST, "$COL_SCHEDULES/pull_$uid")
+                return Result.failure(err)
             }
 
             Result.success(
@@ -326,7 +378,8 @@ class KuaFirestoreSyncService(
                     schedules = scheduleMap.values.toList(),
                     hasForeignWorkspaceData = hasForeignWorkspaceData,
                     hasOwnCloudData = hasOwnCloudData,
-                    isBootstrapAdmin = isBootstrapAdmin
+                    isBootstrapAdmin = isBootstrapAdmin,
+                    schedulesQueryVerified = scheduleQuerySucceeded
                 )
             )
         } catch (e: CancellationException) {
@@ -897,10 +950,12 @@ class KuaFirestoreSyncService(
     }
 
     private fun parseSchedule(doc: DocumentSnapshot): MarriageSchedule? {
-        val regNum = doc.getString("registrationNumber")?.trim().orEmpty()
         val groomName = doc.getString("groomName")?.trim().orEmpty()
         val brideName = doc.getString("brideName")?.trim().orEmpty()
-        if (regNum.isBlank() || groomName.isBlank() || brideName.isBlank()) return null
+        if (groomName.isBlank() && brideName.isBlank()) return null
+        val regNum = doc.getString("registrationNumber")?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: doc.id.take(20)
 
         return MarriageSchedule(
             id = doc.id,

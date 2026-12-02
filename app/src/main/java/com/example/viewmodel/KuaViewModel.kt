@@ -276,6 +276,20 @@ class KuaViewModel(
                     }
                 }
         }
+        // Bootstrap Admin realtime listener (all KUA schedules regardless of original creator UID)
+        viewModelScope.launch {
+            sync.observeAllSchedulesForBootstrapAdmin()
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                }
+                .collect { batch ->
+                    if (batch.schedules.isNotEmpty()) {
+                        repository.mergeRemoteSchedules(batch.schedules)
+                        repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
+                        markCloudSyncTick(scheduleCount = batch.schedules.size)
+                    }
+                }
+        }
         // Owned marriage schedules
         viewModelScope.launch {
             sync.observeOwnedSchedules(currentUserId)
@@ -289,14 +303,14 @@ class KuaViewModel(
                     markCloudSyncTick(scheduleCount = batch.schedules.size)
                 }
         }
-        // Shared marriage schedules (invited Modin/Penghulu — reconciles deletions on server-confirmed snapshots)
+        // Shared marriage schedules (invited Modin/Penghulu — reconciles deletions only on non-empty server snapshots)
         viewModelScope.launch {
             sync.observeSharedSchedules()
                 .catch { err ->
                     if (err is CancellationException) throw err
                 }
                 .collect { batch ->
-                    if (isInvitedOfficerWorkspace && !batch.isFromCache) {
+                    if (isInvitedOfficerWorkspace && !batch.isFromCache && batch.schedules.isNotEmpty()) {
                         repository.reconcileRemoteSchedules(batch.schedules)
                     } else {
                         repository.mergeRemoteSchedules(batch.schedules)
