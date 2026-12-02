@@ -1,12 +1,16 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -46,9 +50,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -412,30 +421,23 @@ fun WaDigestPreviewSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // WhatsApp message preview box
+            // WhatsApp message preview box (styled like rendered WhatsApp chat bubble)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 140.dp, max = 300.dp)
+                    .heightIn(min = 140.dp, max = 320.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(14.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = previewText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            lineHeight = 19.sp
-                        ),
-                        textAlign = TextAlign.Start,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    WhatsAppDigestPreviewContent(rawText = previewText)
                 }
             }
 
@@ -503,3 +505,85 @@ fun WaDigestPreviewSheet(
         }
     }
 }
+
+@Composable
+private fun WhatsAppDigestPreviewContent(rawText: String) {
+    val lines = remember(rawText) { rawText.split("\n") }
+    val baseStyle = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp)
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val quoteBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
+
+    lines.forEach { line ->
+        when {
+            line.isBlank() -> {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+            line.all { it == '─' || it == '━' } -> {
+                HorizontalDivider(
+                    color = dividerColor,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+            line.startsWith("> ") -> {
+                val content = line.removePrefix("> ")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(vertical = 1.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(quoteBarColor, RoundedCornerShape(2.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = parseWhatsAppInline(content),
+                        style = baseStyle,
+                        textAlign = TextAlign.Start,
+                        color = textColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            else -> {
+                Text(
+                    text = parseWhatsAppInline(line),
+                    style = baseStyle,
+                    textAlign = TextAlign.Start,
+                    color = textColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+private fun parseWhatsAppInline(line: String): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < line.length) {
+        val ch = line[i]
+        if (ch == '*' || ch == '_') {
+            val end = line.indexOf(ch, startIndex = i + 1)
+            if (end > i + 1) {
+                val inner = line.substring(i + 1, end)
+                val style = if (ch == '*') {
+                    SpanStyle(fontWeight = FontWeight.Bold)
+                } else {
+                    SpanStyle(fontStyle = FontStyle.Italic)
+                }
+                withStyle(style) {
+                    append(inner)
+                }
+                i = end + 1
+                continue
+            }
+        }
+        append(ch)
+        i++
+    }
+}
+

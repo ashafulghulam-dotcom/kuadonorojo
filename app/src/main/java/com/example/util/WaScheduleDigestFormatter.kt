@@ -90,17 +90,21 @@ object WaScheduleDigestFormatter {
         val kuaCount = filtered.count { it.resolvedLocationType() == LocationType.KUA }
         val outsideCount = filtered.count { it.resolvedLocationType() == LocationType.LUAR_KUA }
 
+        val divider = "──────────────────"
+        val periodLabelKey = if (startIso == endIso) "Tanggal" else "Periode"
+
         return buildString {
-            append("*REKAP JADWAL AKAD NIKAH — ${period.titleLabel}*\n")
-            append("*KUA DONOROJO KABUPATEN JEPARA*\n\n")
-            append("*Periode:* $periodDateLabel\n")
-            append("*Lingkup:* $scopeLabel\n")
-            append("*Total:* ${filtered.size} Jadwal")
+            append("*JADWAL AKAD NIKAH — ${period.titleLabel}*\n")
+            append("*KUA DONOROJO KABUPATEN JEPARA*\n")
+            append("$divider\n")
+            append("*$periodLabelKey:* $periodDateLabel\n")
+            append("*Wilayah:* $scopeLabel\n")
+            append("*Total:* ${filtered.size} Akad")
             if (filtered.isNotEmpty()) {
                 append(" ($kuaCount Balai KUA • $outsideCount Luar KUA)")
             }
             append("\n")
-            append("────────────────────\n")
+            append("$divider\n")
 
             if (filtered.isEmpty()) {
                 append("\n_Belum ada jadwal akad nikah aktif pada periode ini._\n\n")
@@ -108,7 +112,7 @@ object WaScheduleDigestFormatter {
                 val groupedByDate = filtered.groupBy { it.weddingDate }
                 var globalIndex = 1
                 groupedByDate.forEach { (isoDate, daySchedules) ->
-                    append("\n*${formatIndonesianDate(isoDate).uppercase(Locale("id", "ID"))} (${daySchedules.size} JADWAL)*\n\n")
+                    append("\n*${formatIndonesianDate(isoDate).uppercase(Locale("id", "ID"))} (${daySchedules.size} AKAD)*\n\n")
                     daySchedules.forEach { item ->
                         appendScheduleEntry(globalIndex, item)
                         globalIndex++
@@ -121,36 +125,54 @@ object WaScheduleDigestFormatter {
                 }
             }
 
-            append("────────────────────\n")
+            append("$divider\n")
             append("_Mohon koordinasi Penghulu & Modin terkait kelengkapan berkas dan ketepatan waktu pelaksanaan._\n")
-            append("_KUA Donorojo • Kementerian Agama Kabupaten Jepara_")
+            append("*KUA Donorojo • Kemenag Kab. Jepara*")
             val cleanAdminWa = adminWhatsappNumber.trim()
             if (cleanAdminWa.isNotBlank()) {
-                append("\n_Info Admin KUA: ${cleanAdminWa}_")
+                append("\n_WA Admin KUA: ${cleanAdminWa}_")
             }
         }
     }
 
     private fun StringBuilder.appendScheduleEntry(index: Int, item: MarriageSchedule) {
-        val penghuluDisplay = item.penghuluName.ifBlank { "Belum ditentukan" }
-        val modinDisplay = item.modinName.ifBlank { "Belum ditentukan" }
-        val locationLabel = item.resolvedLocationType().label
-        val addressDisplay = item.locationAddress.ifBlank { locationLabel }
-        val locationSummary = if (addressDisplay.equals(locationLabel, ignoreCase = true)) {
-            addressDisplay
-        } else {
-            "$addressDisplay ($locationLabel)"
+        val timeDisplay = item.weddingTime.trim().replace(":", ".").ifBlank { "-" }
+        val villageDisplay = item.villageName.trim()
+            .removePrefix("Desa ")
+            .removePrefix("desa ")
+            .ifBlank { item.villageName.trim() }
+        val penghuluDisplay = item.penghuluName.trim().ifBlank { "Belum ditentukan" }
+        val modinDisplay = item.modinName.trim().ifBlank { "Belum ditentukan" }
+        val locationType = item.resolvedLocationType()
+        val rawAddress = item.locationAddress.trim()
+        val locationSummary = when (locationType) {
+            LocationType.KUA -> {
+                when {
+                    rawAddress.isBlank() -> "Balai Nikah KUA Donorojo"
+                    rawAddress.contains("KUA", ignoreCase = true) -> rawAddress
+                    else -> "$rawAddress (Balai KUA)"
+                }
+            }
+            LocationType.LUAR_KUA -> {
+                when {
+                    rawAddress.isBlank() -> "Luar KUA ($villageDisplay)"
+                    rawAddress.contains("Luar KUA", ignoreCase = true) -> rawAddress
+                    else -> "$rawAddress (Luar KUA)"
+                }
+            }
         }
-        val waliSummary = item.waliSummaryText().ifBlank { item.resolvedWaliStatus().label }
+        val waliSummary = item.waliSummaryText()
+            .ifBlank { item.resolvedWaliStatus().label }
+            .replace(": ", " — ")
         val statusLabel = item.resolvedStatus().label
 
-        append("*$index. ${item.weddingTime} WIB — ${item.groomName} & ${item.brideName}*\n")
-        append("Desa: ${item.villageName}\n")
-        append("Lokasi: $locationSummary\n")
-        append("Penghulu: $penghuluDisplay\n")
-        append("Modin: $modinDisplay\n")
-        append("Wali: $waliSummary\n")
-        append("Status: $statusLabel\n\n")
+        append("*$index. $timeDisplay WIB | ${item.groomName.trim()} & ${item.brideName.trim()}*\n")
+        append("> *Desa:* $villageDisplay\n")
+        append("> *Lokasi:* $locationSummary\n")
+        append("> *Penghulu:* $penghuluDisplay\n")
+        append("> *Modin:* $modinDisplay\n")
+        append("> *Wali:* $waliSummary\n")
+        append("> *Status:* $statusLabel\n\n")
     }
 
     fun copyToClipboard(

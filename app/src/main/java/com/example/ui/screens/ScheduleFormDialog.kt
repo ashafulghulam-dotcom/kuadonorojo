@@ -134,6 +134,12 @@ fun ScheduleFormSheet(
                 existingSchedule.groomFatherAddress.trim() != existingSchedule.groomAddress.trim()
         )
     }
+    var groomWhatsapp by remember {
+        mutableStateOf(
+            existingSchedule?.groomWhatsapp?.takeIf { it.isNotBlank() }
+                ?: existingSchedule?.catinWhatsapp.orEmpty()
+        )
+    }
     var brideName by remember { mutableStateOf(existingSchedule?.brideName ?: "") }
     var brideNik by remember { mutableStateOf(existingSchedule?.brideNik ?: "") }
     var brideBinti by remember { mutableStateOf(existingSchedule?.brideBinti ?: "") }
@@ -151,7 +157,7 @@ fun ScheduleFormSheet(
                 existingSchedule.brideFatherAddress.trim() != existingSchedule.brideAddress.trim()
         )
     }
-    var catinWhatsapp by remember { mutableStateOf(existingSchedule?.catinWhatsapp ?: "") }
+    var brideWhatsapp by remember { mutableStateOf(existingSchedule?.brideWhatsapp ?: "") }
     var selectedVillage by remember { mutableStateOf(initialVillage) }
 
     val villageModins = remember(staffAccounts, selectedVillage) {
@@ -827,6 +833,21 @@ fun ScheduleFormSheet(
             }
 
             OutlinedTextField(
+                value = groomWhatsapp,
+                onValueChange = {
+                    groomWhatsapp = it.filter { c -> c.isDigit() || c == '+' || c == ' ' || c == '-' }.take(30)
+                },
+                label = { Text("Nomor WhatsApp Calon Suami") },
+                placeholder = { Text("Contoh: 081234567890") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("form_groom_whatsapp")
+            )
+
+            OutlinedTextField(
                 value = brideName,
                 onValueChange = { brideName = it.take(100) },
                 label = { Text("Nama Calon Istri *") },
@@ -960,19 +981,21 @@ fun ScheduleFormSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
-                    value = catinWhatsapp,
-                    onValueChange = { catinWhatsapp = it.filter { c -> c.isDigit() || c == '+' || c == ' ' || c == '-' }.take(30) },
-                    label = { Text("Nomor WhatsApp Catin (untuk Pengumuman Kehendak Nikah)") },
-                    placeholder = { Text("Contoh: 081234567890") },
+                    value = brideWhatsapp,
+                    onValueChange = {
+                        brideWhatsapp = it.filter { c -> c.isDigit() || c == '+' || c == ' ' || c == '-' }.take(30)
+                    },
+                    label = { Text("Nomor WhatsApp Calon Istri") },
+                    placeholder = { Text("Contoh: 081234567891") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("form_catin_whatsapp")
+                        .testTag("form_bride_whatsapp")
                 )
                 Text(
-                    text = "Dipakai untuk mengirim poster resmi Pengumuman Kehendak Nikah langsung ke WhatsApp Catin.",
+                    text = "Nomor WA Calon Suami & Calon Istri dapat dipilih langsung saat mengirim Pengumuman Kehendak Nikah.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1883,12 +1906,14 @@ fun ScheduleFormSheet(
                                     groomBin = groomBin.trim(),
                                     groomAddress = groomAddress.trim(),
                                     groomFatherAddress = groomFatherAddress.trim(),
+                                    groomWhatsapp = groomWhatsapp.trim(),
                                     brideName = brideName.trim(),
                                     brideNik = brideNik.trim(),
                                     brideBinti = brideBinti.trim(),
                                     brideAddress = brideAddress.trim(),
                                     brideFatherAddress = brideFatherAddress.trim(),
-                                    catinWhatsapp = catinWhatsapp.trim(),
+                                    brideWhatsapp = brideWhatsapp.trim(),
+                                    catinWhatsapp = groomWhatsapp.trim().ifBlank { brideWhatsapp.trim() },
                                     villageId = village.code,
                                     villageName = village.name,
                                     modinAccountId = resolvedModinId,

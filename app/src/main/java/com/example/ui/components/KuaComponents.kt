@@ -1268,6 +1268,9 @@ fun ScheduleDetailSheet(
             if (schedule.groomFatherAddress.isNotBlank()) {
                 DetailRow("Alamat Ayah Suami", schedule.groomFatherAddress)
             }
+            if (schedule.groomWhatsapp.isNotBlank()) {
+                DetailRow("WA Calon Suami", schedule.groomWhatsapp)
+            }
             if (schedule.brideNik.isNotBlank()) {
                 val brideAgeText = detailAgeCheck.bride
                     ?.takeIf { it.isValidDate }
@@ -1283,6 +1286,15 @@ fun ScheduleDetailSheet(
             }
             if (schedule.brideFatherAddress.isNotBlank()) {
                 DetailRow("Alamat Ayah Istri", schedule.brideFatherAddress)
+            }
+            if (schedule.brideWhatsapp.isNotBlank()) {
+                DetailRow("WA Calon Istri", schedule.brideWhatsapp)
+            }
+            if (schedule.groomWhatsapp.isBlank() &&
+                schedule.brideWhatsapp.isBlank() &&
+                schedule.catinWhatsapp.isNotBlank()
+            ) {
+                DetailRow("WA Catin", schedule.catinWhatsapp)
             }
             DetailRow(
                 "Kelengkapan Berkas",

@@ -1054,12 +1054,16 @@ class KuaRepository(
         val groomBin = draft.groomBin.trim().take(100)
         val groomAddress = draft.groomAddress.trim().take(250)
         val groomFatherAddress = draft.groomFatherAddress.trim().take(250)
+        val groomWhatsapp = draft.groomWhatsapp.trim().take(30)
         val bride = draft.brideName.trim()
         val brideNik = draft.brideNik.trim()
         val brideBinti = draft.brideBinti.trim().take(100)
         val brideAddress = draft.brideAddress.trim().take(250)
         val brideFatherAddress = draft.brideFatherAddress.trim().take(250)
-        val catinWhatsapp = draft.catinWhatsapp.trim().take(30)
+        val brideWhatsapp = draft.brideWhatsapp.trim().take(30)
+        val catinWhatsapp = draft.catinWhatsapp.trim()
+            .ifBlank { groomWhatsapp.ifBlank { brideWhatsapp } }
+            .take(30)
         val weddingDate = draft.weddingDate.trim()
         val weddingTime = draft.weddingTime.trim()
         val address = draft.locationAddress.trim()
@@ -1137,11 +1141,13 @@ class KuaRepository(
                 groomBin = groomBin,
                 groomAddress = groomAddress,
                 groomFatherAddress = groomFatherAddress,
+                groomWhatsapp = groomWhatsapp,
                 brideName = bride,
                 brideNik = brideNik,
                 brideBinti = brideBinti,
                 brideAddress = brideAddress,
                 brideFatherAddress = brideFatherAddress,
+                brideWhatsapp = brideWhatsapp,
                 catinWhatsapp = catinWhatsapp,
                 villageId = village.code,
                 villageName = village.name,
@@ -1316,11 +1322,13 @@ class KuaRepository(
         groomBin = groomBin,
         groomAddress = groomAddress,
         groomFatherAddress = groomFatherAddress,
+        groomWhatsapp = groomWhatsapp,
         brideName = brideName,
         brideNik = brideNik,
         brideBinti = brideBinti,
         brideAddress = brideAddress,
         brideFatherAddress = brideFatherAddress,
+        brideWhatsapp = brideWhatsapp,
         catinWhatsapp = catinWhatsapp,
         villageId = villageId,
         villageName = villageName,
@@ -1357,11 +1365,13 @@ class KuaRepository(
         groomBin = groomBin,
         groomAddress = groomAddress,
         groomFatherAddress = groomFatherAddress,
+        groomWhatsapp = groomWhatsapp,
         brideName = brideName,
         brideNik = brideNik,
         brideBinti = brideBinti,
         brideAddress = brideAddress,
         brideFatherAddress = brideFatherAddress,
+        brideWhatsapp = brideWhatsapp,
         catinWhatsapp = catinWhatsapp,
         villageId = villageId,
         villageName = villageName,

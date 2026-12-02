@@ -131,11 +131,13 @@ service cloud.firestore {
         (!('groomBin' in data) || (data.groomBin is string && data.groomBin.size() <= 100)) &&
         (!('groomAddress' in data) || (data.groomAddress is string && data.groomAddress.size() <= 250)) &&
         (!('groomFatherAddress' in data) || (data.groomFatherAddress is string && data.groomFatherAddress.size() <= 250)) &&
+        (!('groomWhatsapp' in data) || (data.groomWhatsapp is string && data.groomWhatsapp.size() <= 30)) &&
         data.brideName is string && data.brideName.size() >= 2 && data.brideName.size() <= 100 &&
         (!('brideNik' in data) || (data.brideNik is string && data.brideNik.size() <= 20)) &&
         (!('brideBinti' in data) || (data.brideBinti is string && data.brideBinti.size() <= 100)) &&
         (!('brideAddress' in data) || (data.brideAddress is string && data.brideAddress.size() <= 250)) &&
         (!('brideFatherAddress' in data) || (data.brideFatherAddress is string && data.brideFatherAddress.size() <= 250)) &&
+        (!('brideWhatsapp' in data) || (data.brideWhatsapp is string && data.brideWhatsapp.size() <= 30)) &&
         (!('catinWhatsapp' in data) || (data.catinWhatsapp is string && data.catinWhatsapp.size() <= 30)) &&
         isValidId(data.villageDocId) &&
         isValidId(data.villageId) &&
@@ -431,8 +433,8 @@ service cloud.firestore {
           'verifiedByName', 'allowedMemberEmails', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'registrationNumber', 'groomName', 'groomNik', 'groomBin', 'groomAddress', 'groomFatherAddress',
-          'brideName', 'brideNik', 'brideBinti', 'brideAddress', 'brideFatherAddress', 'catinWhatsapp',
+          'registrationNumber', 'groomName', 'groomNik', 'groomBin', 'groomAddress', 'groomFatherAddress', 'groomWhatsapp',
+          'brideName', 'brideNik', 'brideBinti', 'brideAddress', 'brideFatherAddress', 'brideWhatsapp', 'catinWhatsapp',
           'villageDocId', 'villageId', 'villageName', 'modinAccountId', 'modinName',
           'weddingDate', 'weddingTime', 'locationType', 'locationAddress',
           'penghuluAccountId', 'penghuluName', 'waliStatus', 'waliRelationship', 'waliName',
@@ -460,8 +462,8 @@ service cloud.firestore {
           ]) ||
           // Action 3: Full schedule edit
           (incoming().diff(existing()).affectedKeys().hasOnly([
-            'registrationNumber', 'groomName', 'groomNik', 'groomBin', 'groomAddress', 'groomFatherAddress',
-            'brideName', 'brideNik', 'brideBinti', 'brideAddress', 'brideFatherAddress', 'catinWhatsapp',
+            'registrationNumber', 'groomName', 'groomNik', 'groomBin', 'groomAddress', 'groomFatherAddress', 'groomWhatsapp',
+            'brideName', 'brideNik', 'brideBinti', 'brideAddress', 'brideFatherAddress', 'brideWhatsapp', 'catinWhatsapp',
             'villageDocId', 'villageId', 'villageName', 'modinAccountId', 'modinName',
             'weddingDate', 'weddingTime', 'locationType', 'locationAddress',
             'penghuluAccountId', 'penghuluName', 'waliStatus', 'waliRelationship', 'waliName',

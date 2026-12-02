@@ -131,6 +131,8 @@ fun KehendakNikahSheet(
                     s.brideName.lowercase().contains(q) ||
                     s.villageName.lowercase().contains(q) ||
                     s.registrationNumber.lowercase().contains(q) ||
+                    s.groomWhatsapp.lowercase().contains(q) ||
+                    s.brideWhatsapp.lowercase().contains(q) ||
                     s.catinWhatsapp.lowercase().contains(q)
             }
         }
@@ -160,8 +162,16 @@ fun KehendakNikahSheet(
         }
     }
 
+    val groomSavedWa = selectedSchedule?.groomWhatsapp?.trim().orEmpty()
+        .ifBlank { selectedSchedule?.catinWhatsapp?.trim().orEmpty() }
+    val brideSavedWa = selectedSchedule?.brideWhatsapp?.trim().orEmpty()
+    var selectedWaTarget by remember(selectedSchedule?.id) {
+        mutableStateOf(
+            if (groomSavedWa.isNotBlank() || brideSavedWa.isBlank()) "GROOM" else "BRIDE"
+        )
+    }
     var catinWaInput by remember(selectedSchedule?.id) {
-        mutableStateOf(selectedSchedule?.catinWhatsapp.orEmpty())
+        mutableStateOf(selectedSchedule?.primaryCatinWhatsapp().orEmpty())
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
@@ -512,12 +522,128 @@ fun KehendakNikahSheet(
                     }
                 }
 
-                // Editable WA Catin Phone Number
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Quick selector for Groom WA / Bride WA + Editable WA Input
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val groomSelected = selectedWaTarget == "GROOM"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (groomSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = if (groomSelected) 1.5.dp else 1.dp,
+                                color = if (groomSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    selectedWaTarget = "GROOM"
+                                    catinWaInput = groomSavedWa
+                                }
+                                .testTag("kehendak_nikah_pick_groom_wa")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "WA Calon Suami",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (groomSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = groomSavedWa.ifBlank { "Belum diisi" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (groomSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        val brideSelected = selectedWaTarget == "BRIDE"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (brideSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = if (brideSelected) 1.5.dp else 1.dp,
+                                color = if (brideSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    selectedWaTarget = "BRIDE"
+                                    catinWaInput = brideSavedWa
+                                }
+                                .testTag("kehendak_nikah_pick_bride_wa")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "WA Calon Istri",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (brideSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = brideSavedWa.ifBlank { "Belum diisi" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (brideSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    val targetLabel = if (selectedWaTarget == "BRIDE") "Calon Istri" else "Calon Suami"
                     OutlinedTextField(
                         value = catinWaInput,
                         onValueChange = { catinWaInput = it.filter { c -> c.isDigit() || c == '+' || c == ' ' || c == '-' }.take(30) },
-                        label = { Text("Nomor WhatsApp Catin") },
+                        label = { Text("Nomor WhatsApp Tujuan ($targetLabel)") },
                         placeholder = { Text("Contoh: 081234567890") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -528,9 +654,9 @@ fun KehendakNikahSheet(
                     )
                     Text(
                         text = if (catinWaInput.isBlank()) {
-                            "Nomor WA Catin belum diisi di formulir pendaftaran. Anda bisa langsung mengetikkannya di sini."
+                            "Nomor WA $targetLabel belum diisi di formulir pendaftaran. Pilih tab lain atau ketik langsung di sini."
                         } else {
-                            "Siap kirim poster & pesan Pengumuman Kehendak Nikah ke WA Catin ($catinWaInput)."
+                            "Siap kirim poster & pesan Pengumuman Kehendak Nikah ke WA $targetLabel ($catinWaInput)."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (catinWaInput.isBlank()) {

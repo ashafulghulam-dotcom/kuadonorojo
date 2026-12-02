@@ -55,8 +55,10 @@ object KuaDataTransferManager {
                 "Jam (WIB)",
                 "Calon Suami",
                 "NIK Suami",
+                "WA Calon Suami",
                 "Calon Istri",
                 "NIK Istri",
+                "WA Calon Istri",
                 "Desa",
                 "Modin Desa",
                 "Jenis Lokasi",
@@ -82,8 +84,10 @@ object KuaDataTransferManager {
                 s.weddingTime,
                 s.groomName,
                 excelSafeNumericText(s.groomNik),
+                excelSafeNumericText(s.groomWhatsapp),
                 s.brideName,
                 excelSafeNumericText(s.brideNik),
+                excelSafeNumericText(s.brideWhatsapp),
                 s.villageName,
                 s.modinName,
                 s.resolvedLocationType().label,
@@ -170,11 +174,13 @@ object KuaDataTransferManager {
                                 put("groomBin", s.groomBin)
                                 put("groomAddress", s.groomAddress)
                                 put("groomFatherAddress", s.groomFatherAddress)
+                                put("groomWhatsapp", s.groomWhatsapp)
                                 put("brideName", s.brideName)
                                 put("brideNik", s.brideNik)
                                 put("brideBinti", s.brideBinti)
                                 put("brideAddress", s.brideAddress)
                                 put("brideFatherAddress", s.brideFatherAddress)
+                                put("brideWhatsapp", s.brideWhatsapp)
                                 put("catinWhatsapp", s.catinWhatsapp)
                                 put("villageId", s.villageId)
                                 put("villageName", s.villageName)
@@ -309,11 +315,13 @@ object KuaDataTransferManager {
                             groomBin = o.optString("groomBin"),
                             groomAddress = o.optString("groomAddress"),
                             groomFatherAddress = o.optString("groomFatherAddress"),
+                            groomWhatsapp = o.optString("groomWhatsapp"),
                             brideName = bride,
                             brideNik = o.optString("brideNik"),
                             brideBinti = o.optString("brideBinti"),
                             brideAddress = o.optString("brideAddress"),
                             brideFatherAddress = o.optString("brideFatherAddress"),
+                            brideWhatsapp = o.optString("brideWhatsapp"),
                             catinWhatsapp = o.optString("catinWhatsapp"),
                             villageId = o.optString("villageId"),
                             villageName = o.optString("villageName"),

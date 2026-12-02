@@ -301,11 +301,13 @@ data class MarriageSchedule(
     val groomBin: String = "",
     val groomAddress: String = "",
     val groomFatherAddress: String = "",
+    val groomWhatsapp: String = "",
     val brideName: String = "",
     val brideNik: String = "",
     val brideBinti: String = "",
     val brideAddress: String = "",
     val brideFatherAddress: String = "",
+    val brideWhatsapp: String = "",
     val catinWhatsapp: String = "",
     val villageId: String = "",
     val villageName: String = "",
@@ -343,6 +345,11 @@ data class MarriageSchedule(
     fun resolvedWaliStatus(): WaliStatus = WaliStatus.fromCode(waliStatus)
     fun resolvedChecklist(): DocumentChecklist =
         DocumentChecklist.fromSerialized(documentChecklistCodes, documentsComplete)
+
+    fun primaryCatinWhatsapp(): String =
+        groomWhatsapp.trim()
+            .ifBlank { brideWhatsapp.trim() }
+            .ifBlank { catinWhatsapp.trim() }
 
     fun waliSummaryText(): String {
         return when (resolvedWaliStatus()) {
@@ -383,11 +390,13 @@ data class ScheduleDraft(
     val groomBin: String = "",
     val groomAddress: String = "",
     val groomFatherAddress: String = "",
+    val groomWhatsapp: String = "",
     val brideName: String = "",
     val brideNik: String = "",
     val brideBinti: String = "",
     val brideAddress: String = "",
     val brideFatherAddress: String = "",
+    val brideWhatsapp: String = "",
     val catinWhatsapp: String = "",
     val villageId: String = "",
     val villageName: String = "",
