@@ -169,10 +169,12 @@ object KuaDataTransferManager {
                                 put("groomNik", s.groomNik)
                                 put("groomBin", s.groomBin)
                                 put("groomAddress", s.groomAddress)
+                                put("groomFatherAddress", s.groomFatherAddress)
                                 put("brideName", s.brideName)
                                 put("brideNik", s.brideNik)
                                 put("brideBinti", s.brideBinti)
                                 put("brideAddress", s.brideAddress)
+                                put("brideFatherAddress", s.brideFatherAddress)
                                 put("catinWhatsapp", s.catinWhatsapp)
                                 put("villageId", s.villageId)
                                 put("villageName", s.villageName)
@@ -306,10 +308,12 @@ object KuaDataTransferManager {
                             groomNik = o.optString("groomNik"),
                             groomBin = o.optString("groomBin"),
                             groomAddress = o.optString("groomAddress"),
+                            groomFatherAddress = o.optString("groomFatherAddress"),
                             brideName = bride,
                             brideNik = o.optString("brideNik"),
                             brideBinti = o.optString("brideBinti"),
                             brideAddress = o.optString("brideAddress"),
+                            brideFatherAddress = o.optString("brideFatherAddress"),
                             catinWhatsapp = o.optString("catinWhatsapp"),
                             villageId = o.optString("villageId"),
                             villageName = o.optString("villageName"),

@@ -49,10 +49,12 @@ data class MarriageScheduleEntity(
     val groomNik: String,
     val groomBin: String = "",
     val groomAddress: String = "",
+    val groomFatherAddress: String = "",
     val brideName: String,
     val brideNik: String,
     val brideBinti: String = "",
     val brideAddress: String = "",
+    val brideFatherAddress: String = "",
     val catinWhatsapp: String = "",
     val villageId: String,
     val villageName: String,
@@ -242,7 +244,7 @@ interface KuaDao {
         MarriageScheduleEntity::class,
         ReminderSettingsEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class KuaLocalDatabase : RoomDatabase() {
@@ -364,6 +366,17 @@ abstract class KuaLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN groomFatherAddress TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE marriage_schedules ADD COLUMN brideFatherAddress TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): KuaLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -378,7 +391,8 @@ abstract class KuaLocalDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { INSTANCE = it }

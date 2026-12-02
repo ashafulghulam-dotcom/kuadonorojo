@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -120,10 +121,36 @@ fun ScheduleFormSheet(
     var groomNik by remember { mutableStateOf(existingSchedule?.groomNik ?: "") }
     var groomBin by remember { mutableStateOf(existingSchedule?.groomBin ?: "") }
     var groomAddress by remember { mutableStateOf(existingSchedule?.groomAddress ?: "") }
+    var groomFatherAddress by remember {
+        mutableStateOf(
+            existingSchedule?.groomFatherAddress?.takeIf { it.isNotBlank() }
+                ?: existingSchedule?.groomAddress.orEmpty()
+        )
+    }
+    var isGroomFatherAddressManual by remember {
+        mutableStateOf(
+            existingSchedule != null &&
+                existingSchedule.groomFatherAddress.isNotBlank() &&
+                existingSchedule.groomFatherAddress.trim() != existingSchedule.groomAddress.trim()
+        )
+    }
     var brideName by remember { mutableStateOf(existingSchedule?.brideName ?: "") }
     var brideNik by remember { mutableStateOf(existingSchedule?.brideNik ?: "") }
     var brideBinti by remember { mutableStateOf(existingSchedule?.brideBinti ?: "") }
     var brideAddress by remember { mutableStateOf(existingSchedule?.brideAddress ?: "") }
+    var brideFatherAddress by remember {
+        mutableStateOf(
+            existingSchedule?.brideFatherAddress?.takeIf { it.isNotBlank() }
+                ?: existingSchedule?.brideAddress.orEmpty()
+        )
+    }
+    var isBrideFatherAddressManual by remember {
+        mutableStateOf(
+            existingSchedule != null &&
+                existingSchedule.brideFatherAddress.isNotBlank() &&
+                existingSchedule.brideFatherAddress.trim() != existingSchedule.brideAddress.trim()
+        )
+    }
     var catinWhatsapp by remember { mutableStateOf(existingSchedule?.catinWhatsapp ?: "") }
     var selectedVillage by remember { mutableStateOf(initialVillage) }
 
@@ -322,6 +349,15 @@ fun ScheduleFormSheet(
     var waliNasabAddress by remember {
         mutableStateOf(
             if (existingSchedule?.resolvedWaliStatus() == WaliStatus.WALI_NASAB) existingSchedule.waliAddress else ""
+        )
+    }
+    var isWaliAddressManual by remember {
+        mutableStateOf(
+            existingSchedule != null &&
+                existingSchedule.resolvedWaliStatus() == WaliStatus.WALI_NASAB &&
+                existingSchedule.waliAddress.isNotBlank() &&
+                existingSchedule.waliAddress.trim() != existingSchedule.brideFatherAddress.trim() &&
+                existingSchedule.waliAddress.trim() != existingSchedule.brideAddress.trim()
         )
     }
 
@@ -722,7 +758,13 @@ fun ScheduleFormSheet(
 
             OutlinedTextField(
                 value = groomAddress,
-                onValueChange = { groomAddress = it.take(250) },
+                onValueChange = {
+                    val updated = it.take(250)
+                    groomAddress = updated
+                    if (!isGroomFatherAddressManual) {
+                        groomFatherAddress = updated
+                    }
+                },
                 label = { Text("Alamat Calon Suami") },
                 placeholder = { Text("Contoh: Desa Clering RT 02 RW 01, Donorojo") },
                 minLines = 1,
@@ -732,6 +774,57 @@ fun ScheduleFormSheet(
                     .fillMaxWidth()
                     .testTag("form_groom_address")
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = groomFatherAddress,
+                    onValueChange = {
+                        val updated = it.take(250)
+                        groomFatherAddress = updated
+                        isGroomFatherAddressManual = updated.trim() != groomAddress.trim()
+                    },
+                    label = { Text("Alamat Ayah Calon Suami") },
+                    placeholder = { Text("Otomatis terisi dari Alamat Calon Suami") },
+                    minLines = 1,
+                    maxLines = 2,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("form_groom_father_address")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isGroomFatherAddressManual) {
+                            "Diedit manual (berbeda dari alamat Calon Suami)."
+                        } else {
+                            "Otomatis mengikuti Alamat Calon Suami (masih bisa diedit)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isGroomFatherAddressManual) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isGroomFatherAddressManual && groomAddress.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                groomFatherAddress = groomAddress
+                                isGroomFatherAddressManual = false
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("form_sync_groom_father_address")
+                        ) {
+                            Text("Samakan", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = brideName,
@@ -776,7 +869,20 @@ fun ScheduleFormSheet(
 
             OutlinedTextField(
                 value = brideAddress,
-                onValueChange = { brideAddress = it.take(250) },
+                onValueChange = {
+                    val updated = it.take(250)
+                    brideAddress = updated
+                    if (!isBrideFatherAddressManual) {
+                        brideFatherAddress = updated
+                        if (!isWaliAddressManual &&
+                            waliStatus == WaliStatus.WALI_NASAB &&
+                            !useManualWaliRelationship &&
+                            selectedWaliRelationship == "Ayah Kandung"
+                        ) {
+                            waliNasabAddress = updated
+                        }
+                    }
+                },
                 label = { Text("Alamat Calon Istri") },
                 placeholder = { Text("Contoh: Desa Tulakan RT 03 RW 02, Donorojo") },
                 minLines = 1,
@@ -786,6 +892,71 @@ fun ScheduleFormSheet(
                     .fillMaxWidth()
                     .testTag("form_bride_address")
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = brideFatherAddress,
+                    onValueChange = {
+                        val updated = it.take(250)
+                        brideFatherAddress = updated
+                        isBrideFatherAddressManual = updated.trim() != brideAddress.trim()
+                        if (!isWaliAddressManual &&
+                            waliStatus == WaliStatus.WALI_NASAB &&
+                            !useManualWaliRelationship &&
+                            selectedWaliRelationship == "Ayah Kandung"
+                        ) {
+                            waliNasabAddress = updated
+                        }
+                    },
+                    label = { Text("Alamat Ayah Calon Istri") },
+                    placeholder = { Text("Otomatis terisi dari Alamat Calon Istri") },
+                    minLines = 1,
+                    maxLines = 2,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("form_bride_father_address")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isBrideFatherAddressManual) {
+                            "Diedit manual (berbeda dari alamat Calon Istri)."
+                        } else {
+                            "Otomatis mengikuti Alamat Calon Istri (masih bisa diedit)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isBrideFatherAddressManual) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isBrideFatherAddressManual && brideAddress.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                brideFatherAddress = brideAddress
+                                isBrideFatherAddressManual = false
+                                if (!isWaliAddressManual &&
+                                    waliStatus == WaliStatus.WALI_NASAB &&
+                                    !useManualWaliRelationship &&
+                                    selectedWaliRelationship == "Ayah Kandung"
+                                ) {
+                                    waliNasabAddress = brideAddress
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("form_sync_bride_father_address")
+                        ) {
+                            Text("Samakan", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
@@ -1109,6 +1280,15 @@ fun ScheduleFormSheet(
                                             selectedWaliRelationship = rel
                                             useManualWaliRelationship = false
                                             manualWaliRelationship = ""
+                                            if (rel == "Ayah Kandung" &&
+                                                !isWaliAddressManual &&
+                                                waliNasabAddress.isBlank()
+                                            ) {
+                                                val fallbackAddress = brideFatherAddress.ifBlank { brideAddress }
+                                                if (fallbackAddress.isNotBlank()) {
+                                                    waliNasabAddress = fallbackAddress
+                                                }
+                                            }
                                             waliRelDropdownExpanded = false
                                         }
                                     )
@@ -1181,7 +1361,12 @@ fun ScheduleFormSheet(
 
                         OutlinedTextField(
                             value = waliNasabAddress,
-                            onValueChange = { waliNasabAddress = it.take(250) },
+                            onValueChange = {
+                                val updated = it.take(250)
+                                waliNasabAddress = updated
+                                isWaliAddressManual = updated.trim() != brideFatherAddress.trim() &&
+                                    updated.trim() != brideAddress.trim()
+                            },
                             label = { Text("Alamat / Keterangan Wali (Opsional)") },
                             placeholder = { Text("Contoh: RT 02 / RW 01 Desa Tulakan") },
                             minLines = 1,
@@ -1697,10 +1882,12 @@ fun ScheduleFormSheet(
                                     groomNik = groomNik.trim(),
                                     groomBin = groomBin.trim(),
                                     groomAddress = groomAddress.trim(),
+                                    groomFatherAddress = groomFatherAddress.trim(),
                                     brideName = brideName.trim(),
                                     brideNik = brideNik.trim(),
                                     brideBinti = brideBinti.trim(),
                                     brideAddress = brideAddress.trim(),
+                                    brideFatherAddress = brideFatherAddress.trim(),
                                     catinWhatsapp = catinWhatsapp.trim(),
                                     villageId = village.code,
                                     villageName = village.name,

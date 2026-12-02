@@ -92,23 +92,23 @@ object WaScheduleDigestFormatter {
 
         return buildString {
             append("*REKAP JADWAL AKAD NIKAH — ${period.titleLabel}*\n")
-            append("*KUA DONOROJO • KABUPATEN JEPARA*\n")
-            append("Periode : $periodDateLabel\n")
-            append("Lingkup : $scopeLabel\n")
-            append("Total   : ${filtered.size} Jadwal")
+            append("*KUA DONOROJO KABUPATEN JEPARA*\n\n")
+            append("*Periode:* $periodDateLabel\n")
+            append("*Lingkup:* $scopeLabel\n")
+            append("*Total:* ${filtered.size} Jadwal")
             if (filtered.isNotEmpty()) {
                 append(" ($kuaCount Balai KUA • $outsideCount Luar KUA)")
             }
             append("\n")
-            append("━━━━━━━━━━━━━━━━━━━━\n")
+            append("────────────────────\n")
 
             if (filtered.isEmpty()) {
-                append("\n_Belum ada jadwal akad nikah aktif pada periode ini._\n")
+                append("\n_Belum ada jadwal akad nikah aktif pada periode ini._\n\n")
             } else if (period == DigestPeriod.THIS_WEEK) {
                 val groupedByDate = filtered.groupBy { it.weddingDate }
                 var globalIndex = 1
                 groupedByDate.forEach { (isoDate, daySchedules) ->
-                    append("\n*${formatIndonesianDate(isoDate).uppercase(Locale("id", "ID"))}* (${daySchedules.size} jadwal)\n")
+                    append("\n*${formatIndonesianDate(isoDate).uppercase(Locale("id", "ID"))} (${daySchedules.size} JADWAL)*\n\n")
                     daySchedules.forEach { item ->
                         appendScheduleEntry(globalIndex, item)
                         globalIndex++
@@ -121,7 +121,7 @@ object WaScheduleDigestFormatter {
                 }
             }
 
-            append("━━━━━━━━━━━━━━━━━━━━\n")
+            append("────────────────────\n")
             append("_Mohon koordinasi Penghulu & Modin terkait kelengkapan berkas dan ketepatan waktu pelaksanaan._\n")
             append("_KUA Donorojo • Kementerian Agama Kabupaten Jepara_")
             val cleanAdminWa = adminWhatsappNumber.trim()
@@ -145,12 +145,12 @@ object WaScheduleDigestFormatter {
         val statusLabel = item.resolvedStatus().label
 
         append("*$index. ${item.weddingTime} WIB — ${item.groomName} & ${item.brideName}*\n")
-        append("   • Desa     : ${item.villageName}\n")
-        append("   • Lokasi   : $locationSummary\n")
-        append("   • Penghulu : $penghuluDisplay\n")
-        append("   • Modin    : $modinDisplay\n")
-        append("   • Wali     : $waliSummary\n")
-        append("   • Status   : $statusLabel\n\n")
+        append("Desa: ${item.villageName}\n")
+        append("Lokasi: $locationSummary\n")
+        append("Penghulu: $penghuluDisplay\n")
+        append("Modin: $modinDisplay\n")
+        append("Wali: $waliSummary\n")
+        append("Status: $statusLabel\n\n")
     }
 
     fun copyToClipboard(

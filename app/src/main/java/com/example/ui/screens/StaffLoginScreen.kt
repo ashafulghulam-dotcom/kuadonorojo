@@ -37,9 +37,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -83,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.CloudSyncStatus
 import com.example.data.StaffAccount
 import com.example.data.UiState
 import com.example.ui.theme.ChampagneAccent
@@ -97,6 +100,8 @@ fun StaffLoginScreen(
     loginError: String?,
     rememberSessionDefault: Boolean = true,
     connectedGoogleEmail: String = "",
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    onRetryCloudSync: () -> Unit = {},
     onSignOutGoogle: () -> Unit = {},
     onClearError: () -> Unit,
     onLogin: (username: String, password: String, rememberSession: Boolean) -> Unit
@@ -108,6 +113,7 @@ fun StaffLoginScreen(
     var rememberSession by remember(rememberSessionDefault) { mutableStateOf(rememberSessionDefault) }
 
     val isLoadingAccounts = staffAccountsState is UiState.Loading
+    val isInitialCloudSyncing = connectedGoogleEmail.isNotBlank() && cloudSyncStatus.isSyncing
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -236,6 +242,90 @@ fun StaffLoginScreen(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+
+                        if (connectedGoogleEmail.isNotBlank()) {
+                            val hasError = !cloudSyncStatus.errorMessage.isNullOrBlank() && !isInitialCloudSyncing
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = when {
+                                    hasError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                    isInitialCloudSyncing -> Color(0xFFF0F9F4)
+                                    cloudSyncStatus.isOnlineSynced -> Color(0xFFECFDF3)
+                                    else -> Color(0xFFF6FAF8)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        hasError -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                                        else -> primaryColor.copy(alpha = 0.25f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pre_login_cloud_sync_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (isInitialCloudSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            color = primaryColor
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (hasError) Icons.Filled.CloudOff else Icons.Filled.CloudDone,
+                                            contentDescription = null,
+                                            tint = if (hasError) MaterialTheme.colorScheme.error else primaryColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = when {
+                                            isInitialCloudSyncing -> "Menyinkronkan data Cloud otomatis..."
+                                            hasError -> "Sinkronisasi Cloud tertunda. Periksa internet."
+                                            cloudSyncStatus.isOnlineSynced ->
+                                                "Cloud tersinkron otomatis • ${cloudSyncStatus.syncedScheduleCount} jadwal siap"
+                                            else -> "Terhubung ke Cloud KUA Donorojo"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (hasError) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (!isInitialCloudSyncing) {
+                                        TextButton(
+                                            onClick = onRetryCloudSync,
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.testTag("pre_login_cloud_resync_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Sync,
+                                                contentDescription = "Sinkronkan ulang Cloud",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = if (hasError) "Coba Lagi" else "Refresh",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(2.dp))
@@ -419,7 +509,7 @@ fun StaffLoginScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    if (isLoadingAccounts) {
+                                    if (isLoadingAccounts || isInitialCloudSyncing) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(20.dp),
                                             color = Color.White,
@@ -427,7 +517,7 @@ fun StaffLoginScreen(
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = "Menyiapkan akun...",
+                                            text = if (isInitialCloudSyncing) "Menyinkronkan Cloud..." else "Menyiapkan akun...",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = Color.White
                                         )

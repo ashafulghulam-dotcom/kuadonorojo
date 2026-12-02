@@ -176,6 +176,7 @@ private fun KuaAuthenticatedRoot(user: FirebaseUser?) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshAutoCompletedSchedules()
+                viewModel.autoSyncCloudBeforeLoginIfNeeded(force = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -215,6 +216,8 @@ private fun KuaAuthenticatedRoot(user: FirebaseUser?) {
                 loginError = loginError,
                 rememberSessionDefault = rememberSessionDefault,
                 connectedGoogleEmail = user?.email.orEmpty(),
+                cloudSyncStatus = cloudSyncStatus,
+                onRetryCloudSync = { viewModel.autoSyncCloudBeforeLoginIfNeeded(force = true) },
                 onSignOutGoogle = signOutGoogleAndStaff,
                 onClearError = viewModel::clearLoginError,
                 onLogin = viewModel::loginWithCredentials

@@ -253,7 +253,7 @@ fun CloudAuthScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Menghubungkan ke Google...",
+                                    text = "Menghubungkan & sinkron Cloud...",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                 )
                             } else {

@@ -159,9 +159,19 @@ object KehendakNikahPosterGenerator {
             if (schedule.groomAddress.isNotBlank()) {
                 append("  Alamat: ${schedule.groomAddress.trim()}\n")
             }
+            if (schedule.groomFatherAddress.isNotBlank() &&
+                !schedule.groomFatherAddress.trim().equals(schedule.groomAddress.trim(), ignoreCase = true)
+            ) {
+                append("  Alamat Ayah: ${schedule.groomFatherAddress.trim()}\n")
+            }
             append("• *Calon Istri:* $brideFull\n")
             if (schedule.brideAddress.isNotBlank()) {
                 append("  Alamat: ${schedule.brideAddress.trim()}\n")
+            }
+            if (schedule.brideFatherAddress.isNotBlank() &&
+                !schedule.brideFatherAddress.trim().equals(schedule.brideAddress.trim(), ignoreCase = true)
+            ) {
+                append("  Alamat Ayah: ${schedule.brideFatherAddress.trim()}\n")
             }
             append("• *Hari / Tanggal:* $dateFull\n")
             append("• *Waktu:* Pukul $timeText WIB\n")

@@ -1259,12 +1259,30 @@ fun ScheduleDetailSheet(
                     .orEmpty()
                 DetailRow("NIK Calon Suami", "${schedule.groomNik}$groomAgeText")
             }
+            if (schedule.groomBin.isNotBlank()) {
+                DetailRow("Bin (Ayah Suami)", schedule.groomBin)
+            }
+            if (schedule.groomAddress.isNotBlank()) {
+                DetailRow("Alamat Calon Suami", schedule.groomAddress)
+            }
+            if (schedule.groomFatherAddress.isNotBlank()) {
+                DetailRow("Alamat Ayah Suami", schedule.groomFatherAddress)
+            }
             if (schedule.brideNik.isNotBlank()) {
                 val brideAgeText = detailAgeCheck.bride
                     ?.takeIf { it.isValidDate }
                     ?.let { " (${it.formattedAge()}${if (it.requiresDispensasiKawin) " — < 19 thn" else ""})" }
                     .orEmpty()
                 DetailRow("NIK Calon Istri", "${schedule.brideNik}$brideAgeText")
+            }
+            if (schedule.brideBinti.isNotBlank()) {
+                DetailRow("Binti (Ayah Istri)", schedule.brideBinti)
+            }
+            if (schedule.brideAddress.isNotBlank()) {
+                DetailRow("Alamat Calon Istri", schedule.brideAddress)
+            }
+            if (schedule.brideFatherAddress.isNotBlank()) {
+                DetailRow("Alamat Ayah Istri", schedule.brideFatherAddress)
             }
             DetailRow(
                 "Kelengkapan Berkas",

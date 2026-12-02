@@ -19,6 +19,7 @@ import com.example.data.Village
 import com.example.util.KuaBackupPayload
 import com.example.util.PasswordHasher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -81,13 +82,17 @@ class KuaViewModel(
 
     private var didAttemptSessionRestore = false
     private var isInvitedOfficerWorkspace = false
+    private var initialStartupSyncJob: Job? = null
+    private var preLoginSyncJob: Job? = null
+    private var lastPreLoginSyncAtMillis: Long = 0L
 
     init {
-        viewModelScope.launch {
+        initialStartupSyncJob = viewModelScope.launch {
             repository.ensureDefaultDonorojoData()
             val hasLocalEditsBeforePull = repository.hasLocalUserEditedData()
             val sync = firestoreSync
             if (sync != null) {
+                _cloudSyncStatus.update { it.copy(isSyncing = true, errorMessage = null) }
                 sync.upsertUserProfile()
                 // Pull existing cloud records FIRST so fresh-install defaults never overwrite or hide cloud data
                 val pullResult = repository.pullAllCloudToLocal(currentUserId)
@@ -99,6 +104,7 @@ class KuaViewModel(
                 repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
                 onScheduleReminderAlarm(repository.getReminderSettingsOnce())
                 startCloudRealtimeSync(sync)
+                lastPreLoginSyncAtMillis = System.currentTimeMillis()
 
                 // ONLY auto-push on startup if this is Bootstrap Admin, already owns cloud data, or has real local user edits.
                 // Fresh Penghulu/Modin phones with untouched default seeds NEVER pollute Firestore with bogus seed docs!
@@ -312,6 +318,46 @@ class KuaViewModel(
         }
     }
 
+    fun autoSyncCloudBeforeLoginIfNeeded(force: Boolean = false) {
+        if (firestoreSync == null) return
+        if (_activeStaffAccount.value != null && !force) return
+        if (initialStartupSyncJob?.isActive == true) return
+        if (preLoginSyncJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPreLoginSyncAtMillis < PRE_LOGIN_SYNC_THROTTLE_MILLIS) return
+
+        preLoginSyncJob = viewModelScope.launch {
+            _cloudSyncStatus.update { it.copy(isSyncing = true, errorMessage = null) }
+            val pullResult = repository.pullAllCloudToLocal(currentUserId)
+            lastPreLoginSyncAtMillis = System.currentTimeMillis()
+            pullResult.fold(
+                onSuccess = { summary ->
+                    if (summary.hasForeignWorkspaceData && !summary.hasOwnCloudData && !summary.isBootstrapAdmin) {
+                        isInvitedOfficerWorkspace = true
+                    }
+                    repository.autoCompletePastSchedules(canPushToCloud = canAutoPushScheduleStatus())
+                    _cloudSyncStatus.update { current ->
+                        current.copy(
+                            isSyncing = false,
+                            isOnlineSynced = true,
+                            syncedScheduleCount = maxOf(current.syncedScheduleCount, summary.scheduleCount),
+                            lastSyncedAtMillis = System.currentTimeMillis(),
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _cloudSyncStatus.update { current ->
+                        current.copy(
+                            isSyncing = false,
+                            errorMessage = err.localizedMessage ?: "Gagal menyinkronkan data Cloud."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     private fun markCloudSyncTick(scheduleCount: Int? = null) {
         _cloudSyncStatus.update { current ->
             current.copy(
@@ -394,6 +440,10 @@ class KuaViewModel(
         }
 
         viewModelScope.launch {
+            // Ensure automatic startup / pre-login cloud sync completes before validating credentials
+            initialStartupSyncJob?.takeIf { it.isActive }?.join()
+            preLoginSyncJob?.takeIf { it.isActive }?.join()
+
             var accounts = repository.getAllStaffAccountsOnce()
             if (accounts.isEmpty()) {
                 _loginError.value = "Menyiapkan data akun KUA Donorojo, silakan coba beberapa detik lagi."
@@ -466,6 +516,7 @@ class KuaViewModel(
         _previewVillageId.value = null
         _previewModinId.value = null
         _previewPenghuluId.value = null
+        autoSyncCloudBeforeLoginIfNeeded(force = true)
     }
 
     fun clearLoginError() {
@@ -952,5 +1003,6 @@ class KuaViewModel(
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5000L
         const val SPLASH_DURATION_MILLIS = 950L
+        const val PRE_LOGIN_SYNC_THROTTLE_MILLIS = 15_000L
     }
 }
